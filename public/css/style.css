@@ -76,7 +76,7 @@ body {
 }
 .lobby-sub { text-align:center; color: #b99c68; margin-top: 6px; letter-spacing: 4px; }
 
-.menu-cards { display: flex; gap: 28px; }
+.menu-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; }
 .menu-card {
   width: 240px; padding: 30px 24px;
   border-radius: 16px; cursor: pointer;
@@ -391,7 +391,7 @@ body {
 }
 .dialog .row { display: flex; gap: 10px; margin: 12px 0; }
 .dialog .row label { width: 84px; line-height: 38px; font-size: 14px; }
-.dialog input[type=text], .dialog select {
+.dialog input[type=text], .dialog input[type=password], .dialog select {
   flex: 1; font: inherit; padding: 9px 12px; border-radius: 8px;
   border: 1px solid #9a7038; background: #fbf5e3; color: var(--ink);
 }

@@ -117,8 +117,8 @@ const KG = '4k4'; // 黑将(0,4) + 红帅(9,4)，中间无子会照面，测试�
   const st = stateFromFEN(XQ.START_FEN);
   eq(moveToChinese(st, encode(7 * 9 + 7, 7 * 9 + 4)), '炮二平五', '炮二平五');
   eq(moveToChinese(st, encode(9 * 9 + 7, 7 * 9 + 6)), '马二进三', '马二进三');
-  eq(moveToChinese(st, encode(0 * 9 + 7, 2 * 9 + 6)), '马2进3', '黑方记法用阿拉伯数字');
-  eq(moveToChinese(st, encode(0 * 9 + 1, 2 * 9 + 2)), '马8进7', '黑马8进7');
+  eq(moveToChinese(st, encode(0 * 9 + 7, 2 * 9 + 6)), '马8进7', '黑方记法用阿拉伯数字（黑马8进7 为屏风马标准着法）');
+  eq(moveToChinese(st, encode(0 * 9 + 1, 2 * 9 + 2)), '马2进3', '黑马2进3');
   eq(moveToChinese(st, encode(6 * 9 + 4, 5 * 9 + 4)), '兵五进一', '兵五进一');
   // 同列双马 → 前马
   const st2 = stateFromFEN('4k4/9/9/9/9/4N4/9/4N4/9/4K4 w');

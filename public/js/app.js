@@ -337,8 +337,11 @@
     const token = ++G.suggestToken;
     const auto = $('autopilot') && $('autopilot').checked;
     const el = $('offline-status');
+    /* 局面重复检测：同一局面已出现过 → 提示用户引擎会主动变着，防“对手来回走/引擎追杀”死循环 */
+    const repCount = G.offlineLog.filter(e => e.fenBefore === fen).length;
+    const repTip = repCount >= 1 ? '（局面重复第 ' + (repCount + 1) + ' 次，将主动变着避和）' : '';
     el.className = 'offline-status thinking';
-    el.innerHTML = '<span class="dots">皮卡鱼 NNUE 正在计算最佳着法</span>';
+    el.innerHTML = '<span class="dots">皮卡鱼 NNUE 正在计算最佳着法' + repTip + '</span>';
     $('offline-suggest').innerHTML = '';
     board.clearHint();
     const stale = () => (G.mode !== 'offline' || G.over || token !== G.suggestToken || XQ.toFEN(G.st) !== fen);
@@ -373,6 +376,14 @@
         }
         sg.appendChild(strong);
         sg.appendChild(detail);
+        /* 刚替走的一步允许反悔：退回后用户自己点着法，走完自动恢复替走 */
+        if (!G.over) {
+          const takeBack = document.createElement('button');
+          takeBack.className = 'sandbox-open-btn';
+          takeBack.textContent = '✋ 不走这步，我自己走';
+          takeBack.onclick = () => { SFX.S.click(); takeBackEngineMove(); };
+          sg.appendChild(takeBack);
+        }
         return;
       }
       board.showHint(from, to, true);
@@ -415,12 +426,15 @@
     };
     try {
       // 第一优先：服务器托管的皮卡鱼（NNUE 权重），不可用则静默回退内置引擎
+      // 带上整盘着法历史：引擎能识别重复局面（判和），对手来回走同一着时主动变着，不追死循环
+      const sqU = (sq) => 'abcdefghi'[sq % 9] + (9 - ((sq / 9) | 0));
+      const hist = G.offlineLog.map(e => sqU(e.from) + sqU(e.to));
       let pfOK = false;
       try {
         const resp = await fetch('/api/bestmove', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fen, movetime: 2500 }),
+          body: JSON.stringify({ fen, movetime: 2500, hist }),
         });
         if (resp.ok) {
           const j = await resp.json();
@@ -454,7 +468,33 @@
       if (replayState) return;   // 回放浏览中：不打断
       if ($('autopilot').checked && G.autopilotPaused) { showPausedUI(); return; }
       offlineSuggest();
-    } else setOfflineWait();
+    } else {
+      /* 我方着法已录入 → 清掉暂停标记，后续回合自动恢复替走 */
+      G.autopilotPaused = false;
+      setOfflineWait();
+    }
+  }
+
+  /* 退回皮卡鱼刚替走的一步，让用户自己点着法；走完后 afterOfflineMove 自动恢复替走 */
+  function takeBackEngineMove() {
+    if (G.mode !== 'offline' || replayState) return;
+    const last = G.offlineLog[G.offlineLog.length - 1];
+    if (!last || last.mover !== 'me') return;
+    G.suggestToken++;
+    XQ.unmake(G.st);
+    G.notations.pop();
+    G.offlineLog.pop();
+    G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
+    G.offlineFinalFEN = null;
+    FX.clear();
+    board.clearHint();
+    ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
+    G.autopilotPaused = true;   // 轮到我方：暂停自动，等手动落子
+    updatePlayerInfo();
+    redraw();
+    renderNotation();
+    refreshClocks();
+    showPausedUI('已退回皮卡鱼的着法：点击你的棋子 → 再点落点，自己走这步');
   }
 
   function startOffline(seat) {
@@ -827,15 +867,15 @@
     });
   }
 
-  /* ---------- 自动替走暂停（悔棋后） ---------- */
-  function showPausedUI() {
+  /* ---------- 自动替走暂停（悔棋/退回后） ---------- */
+  function showPausedUI(msg) {
     const el = $('offline-status');
     el.className = 'offline-status wait';
-    el.textContent = '已悔棋，皮卡鱼自动替走已暂停';
+    el.textContent = msg || '已悔棋，皮卡鱼自动替走已暂停';
     const sg = $('offline-suggest');
     sg.innerHTML = '';
     const btn = document.createElement('button');
-    btn.textContent = '🤖 重算并替走';
+    btn.textContent = msg ? '🤖 还是让皮卡鱼走' : '🤖 重算并替走';
     btn.style.cssText = 'width:100%;padding:9px;border-radius:8px;border:1px solid #e8c96a;cursor:pointer;font-size:14px;background:linear-gradient(180deg,#b8860b,#8a6508);color:#fff';
     btn.onclick = () => { SFX.S.click(); G.autopilotPaused = false; offlineSuggest(); };
     sg.appendChild(btn);
@@ -870,6 +910,7 @@
       : '沙盘就绪：可亲手落子，皮卡鱼会逐着防守；或点「▶ 自动演示」互弈。◀ ▶ 随时回放。');
   }
   function sbStopDemo() {
+    if (!sb) return;   // 沙盘未打开过时 sb 为 null；返回大厅等入口会先调这里，必须能安全空转
     sb.demo = false;
     if (sbDemoTimer) { clearTimeout(sbDemoTimer); sbDemoTimer = null; }
     $('sb-demo').style.display = ''; $('sb-stop').style.display = 'none';
@@ -1719,6 +1760,7 @@
       G.notations.pop();
       G.offlineLog.pop();
       G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
+      G.offlineFinalFEN = null;
       FX.clear();
       board.clearHint();
       ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
@@ -1898,12 +1940,11 @@
     renderStatsPanel();   // 回大厅刷新战绩
   };
 
+  let soundOn = true;   // 音效开关状态（audio.js 未暴露查询，用本地变量记录；原文本匹配法永远判 false 导致切不了静音）
   $('btn-sound').onclick = () => {
-    const on = $('btn-sound').textContent.includes('开');
-    // 切换
-    const newState = !on;
-    SFX.on(newState);
-    $('btn-sound').textContent = newState ? '🔊 音效' : '🔇 静音';
+    soundOn = !soundOn;
+    SFX.on(soundOn);
+    $('btn-sound').textContent = soundOn ? '🔊 音效' : '🔇 静音';
   };
 
   /* ---------- 聊天 ---------- */
@@ -1964,30 +2005,79 @@
     SFX.S.click();
     $('login-name').value = DICE_A[(Math.random() * DICE_A.length) | 0] + DICE_B[(Math.random() * DICE_B.length) | 0];
   };
-  $('btn-login').onclick = async () => {
-    const name = $('login-name').value.trim();
-    if (!name) { $('login-name').focus(); FX.banner('先输入昵称，或点骰子随机取一个'); return; }
-    $('btn-login').disabled = true;
-    try {
-      const resp = await fetch('/api/login', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      });
-      const j = await resp.json();
-      if (!j.ok) { FX.banner(j.error || '登录失败'); return; }
-      G.myName = j.name;
-      G.loggedIn = true;
-      localStorage.setItem('xq-name', j.name);
-      localStorage.setItem('xq-token', j.token);
-      setLoginState(true, j.name);
-      FX.banner(j.isNew ? '注册成功：' + j.name : '欢迎回来：' + j.name, { hold: 1600 });
-      SFX.S.win();
-    } catch (e) {
-      FX.banner('登录失败：服务器未响应');
-    } finally {
-      $('btn-login').disabled = false;
-    }
-  };
+  /* ---------- 用户登录 / 注册 / 退出（昵称唯一 + 可选密码保护） ---------- */
+  function openUserDialog() {
+    $('user-name').value = $('login-name').value.trim() || G.myName || '';
+    $('user-pass').value = '';
+    $('user-err').textContent = '';
+    $('user-current-hint').textContent = G.loggedIn
+      ? '当前用户：' + G.myName
+      : '未登录 — 人机 / 残局 / 沙盘可直接玩；联机需先登录';
+    $('user-logout').style.display = G.loggedIn ? '' : 'none';
+    $('dialog-user').classList.add('show');
+  }
+  function userSuccess(j, label) {
+    G.myName = j.name;
+    G.loggedIn = true;
+    localStorage.setItem('xq-name', j.name);
+    localStorage.setItem('xq-token', j.token);
+    setLoginState(true, j.name);
+    $('login-name').value = j.name;
+    $('dialog-user').classList.remove('show');
+    FX.banner(label + '：' + j.name, { hold: 1600 });
+    SFX.S.win();
+  }
+  function bindUserUI() {
+    $('btn-login').onclick = () => { SFX.S.click(); openUserDialog(); };
+    $('user-cancel').onclick = () => { SFX.S.click(); $('dialog-user').classList.remove('show'); };
+    $('user-logout').onclick = () => {
+      SFX.S.click();
+      ['xq-name', 'xq-token', 'xq-user'].forEach(k => localStorage.removeItem(k));
+      G.myName = '';
+      G.loggedIn = false;
+      setLoginState(false, '');
+      $('user-current-hint').textContent = '已退出登录';
+      $('user-logout').style.display = 'none';
+      FX.banner('已退出登录');
+    };
+    $('user-login').onclick = async () => {
+      const errEl = $('user-err');
+      errEl.textContent = '';
+      $('user-login').disabled = true;
+      try {
+        const resp = await fetch('/api/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: $('user-name').value.trim(), password: $('user-pass').value }),
+        });
+        const j = await resp.json();
+        if (j.ok) { userSuccess(j, '欢迎回来'); return; }
+        errEl.textContent = j.error || '登录失败';
+      } catch (e) {
+        errEl.textContent = '服务器未响应';
+      } finally {
+        $('user-login').disabled = false;
+      }
+    };
+    $('user-register').onclick = async () => {
+      const errEl = $('user-err');
+      errEl.textContent = '';
+      $('user-register').disabled = true;
+      try {
+        const resp = await fetch('/api/register', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: $('user-name').value.trim(), password: $('user-pass').value }),
+        });
+        const j = await resp.json();
+        if (j.ok) { userSuccess(j, '注册成功'); return; }
+        errEl.textContent = j.error || '注册失败';
+      } catch (e) {
+        errEl.textContent = '服务器未响应';
+      } finally {
+        $('user-register').disabled = false;
+      }
+    };
+    $('user-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('user-login').click(); });
+  }
   /* 启动时恢复登录态（本机以前登录过的用户名 + token） */
   (function restoreLogin() {
     const savedName = localStorage.getItem('xq-user') || localStorage.getItem('xq-name');
@@ -2005,6 +2095,7 @@
   bindPvpUI();
   bindEndgameUI();
   bindOfflineUI();
+  bindUserUI();
   bindSandboxUI();
   $('btn-sandbox').onclick = () => { SFX.S.click(); openSandbox(XQ.toFEN(G.st), null, 0); };   // 全局沙盘入口（所有对战模式）
   fitBoard();

@@ -458,8 +458,9 @@
     const fr = (from / 9) | 0, fc = from % 9;
     const tr = (to / 9) | 0, tc = to % 9;
     const num = n => red ? NUM_RED[n - 1] : String(n);
-    // 文件号：红方从红右（col0=红九路）…col8=红一路；黑方从黑右（col8=黑1路）…col0=黑9路
-    const fileOf = c => red ? 9 - c : 9 - c;
+    // 文件号：各方从自己右手数起——红方（坐下朝上）右手=col8：红一路=col8 → 红路数=9-c；
+    // 黑方（坐上朝下）右手=col0：黑1路=col0 → 黑路数=c+1（棋盘黑方边沿印 1..9 从左到右）
+    const fileOf = c => red ? 9 - c : c + 1;
 
     // 同列同种棋子需要“前/中/后”区分（红方行号小在前）
     const dup = [];

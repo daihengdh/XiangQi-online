@@ -69,7 +69,7 @@
     <div class="lobby-net-tip">服务器地址：<span id="lobby-server-addr"></span> · 状态：<span id="lobby-net-state" class="net-status">检测中…</span></div>
     <div class="lobby-name-row">
       <label style="line-height:38px">用户：</label>
-      <input id="login-name" maxlength="12" placeholder="输入昵称（首次自动注册）">
+      <input id="login-name" maxlength="12" placeholder="输入昵称后点右侧进入">
       <button id="btn-dice" title="随机起个名字">🎲</button>
       <button id="btn-login" class="login-btn">登录 / 注册</button>
     </div>
@@ -330,6 +330,31 @@
       <div class="btns">
         <button id="offline-cancel">返回</button>
         <button id="offline-start" class="primary">开始对局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 用户登录/注册弹窗 -->
+  <div class="overlay" id="dialog-user">
+    <div class="dialog">
+      <h2>👤 用户账号</h2>
+      <div class="room-code-hint" id="user-current-hint">未登录</div>
+      <div class="row">
+        <label>昵称</label>
+        <input type="text" id="user-name" maxlength="12" placeholder="1-12 位中文/字母/数字/下划线">
+      </div>
+      <div class="row">
+        <label>密码</label>
+        <input type="password" id="user-pass" placeholder="可选；注册时设了密码，登录就要输">
+      </div>
+      <div class="room-code-hint" id="user-err" style="color:#a03024;min-height:18px"></div>
+      <div class="btns">
+        <button id="user-login">登 录</button>
+        <button id="user-register" class="primary">注册新用户</button>
+      </div>
+      <div class="btns">
+        <button id="user-logout" style="display:none">🚪 退出当前登录</button>
+        <button id="user-cancel">关 闭</button>
       </div>
     </div>
   </div>

@@ -19,19 +19,27 @@ const MIME = {
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2',
 };
 
-/* ---------- 用户存储与登录（node:sqlite 优先，JSON 兜底，保持零 npm 依赖） ---------- */
 const NAME_RE = /^[一-龥A-Za-z0-9_]{1,12}$/;
+/* ---------- 用户存储与登录（node:sqlite 优先，JSON 兜底，保持零 npm 依赖）
+ * 账号 = 唯一昵称 + 可选密码（scrypt 哈希；老用户未设密码则免密登录，平滑兼容） ---------- */
+const crypto = require('crypto');
 const userStore = (() => {
   try {
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(path.join(__dirname, 'users.db'));
     db.exec('CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, token TEXT, created_at INTEGER, last_login INTEGER)');
+    for (const col of ['pw_hash TEXT', 'pw_salt TEXT']) {   // 老库平滑迁移：补密码列
+      try { db.exec('ALTER TABLE users ADD COLUMN ' + col); } catch (e) {}
+    }
     return {
       kind: 'sqlite',
-      get(name) { const r = db.prepare('SELECT name, token FROM users WHERE name = ?').get(name); return r || null; },
-      upsert(name, token) {
-        db.prepare("INSERT INTO users (name, token, created_at, last_login) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET last_login = excluded.last_login")
-          .run(name, token, Date.now(), Date.now());
+      get(name) { const r = db.prepare('SELECT name, token, pw_hash, pw_salt FROM users WHERE name = ?').get(name); return r || null; },
+      create(name, token, pwHash, pwSalt) {
+        db.prepare('INSERT INTO users (name, token, created_at, last_login, pw_hash, pw_salt) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(name, token, Date.now(), Date.now(), pwHash || null, pwSalt || null);
+      },
+      touch(name, token) {
+        db.prepare('UPDATE users SET token = ?, last_login = ? WHERE name = ?').run(token, Date.now(), name);
       },
     };
   } catch (e) {
@@ -41,14 +49,29 @@ const userStore = (() => {
     return {
       kind: 'json',
       get(name) { return data[name] || null; },
-      upsert(name, token) {
-        data[name] = data[name] || { created: Date.now() };
-        data[name].token = token; data[name].last = Date.now();
+      create(name, token, pwHash, pwSalt) {
+        data[name] = { created: Date.now(), last: Date.now(), token, pwHash: pwHash || '', pwSalt: pwSalt || '' };
+        try { fs.writeFileSync(uf, JSON.stringify(data, null, 1)); } catch (e2) {}
+      },
+      touch(name, token) {
+        if (data[name]) { data[name].token = token; data[name].last = Date.now(); }
         try { fs.writeFileSync(uf, JSON.stringify(data, null, 1)); } catch (e2) {}
       },
     };
   }
 })();
+
+/* 密码哈希：scrypt + 随机盐（node 内置） */
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { hash: crypto.scryptSync(pw, salt, 32).toString('hex'), salt };
+}
+function verifyPassword(pw, hash, salt) {
+  if (!hash || !salt) return true;   // 未设密码（老用户）：免密登录
+  try {
+    return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), crypto.scryptSync(String(pw || ''), salt, 32));
+  } catch (e) { return false; }
+}
 
 function newToken() { return crypto.randomBytes(16).toString('hex'); }
 
@@ -87,7 +110,7 @@ function startPikafish() {
   return pf.starting;
 }
 
-function pikafishBestMove(fen, movetime) {
+function pikafishBestMove(fen, movetime, moves) {
   /* 局面合法性校验：双王在位 + 行棋方对手不被将军（违规局面会让引擎行为未定义） */
   let st = null;
   try { st = XQ.stateFromFEN(fen); } catch (e) { return Promise.reject(new Error('非法 FEN')); }
@@ -106,7 +129,11 @@ function pikafishBestMove(fen, movetime) {
       }, 20000);
     });
     return Promise.race([
-      pf.eng.bestMove({ fen, movetime }).then((r) => { clearTimeout(timeoutId); return r; }),
+      /* moves 是从标准开局出发的着法序列：必须配 startpos 重放，不能叠在当前 fen 上 */
+      pf.eng.bestMove({
+        fen: (moves && moves.length) ? XQ.START_FEN : fen,
+        movetime, moves: moves || [],
+      }).then((r) => { clearTimeout(timeoutId); return r; }),
       timeout,
     ]);
   });
@@ -123,25 +150,58 @@ const fromUCI = (u) => {
 const server = http.createServer((req, res) => {
   let urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
 
-  /* API：登录/注册（POST /api/login {name}）——输一个名字即可，首次自动注册 */
+  /* API：登录（POST /api/login {name, password?}）——已注册用户；未注册返回 not_found 由前端引导注册 */
   if (req.method === 'POST' && urlPath === '/api/login') {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 1e4) req.destroy(); });
     req.on('end', () => {
-      let name = '';
-      try { name = String(JSON.parse(body || '{}').name || '').trim(); } catch (e) {}
-      if (!NAME_RE.test(name)) {
+      let name = '', password = '';
+      try {
+        const j = JSON.parse(body || '{}');
+        name = String(j.name || '').trim();
+        password = String(j.password || '');
+      } catch (e) {}
+      const bad = (error, code) => {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: '昵称需 1-12 位中文/字母/数字/下划线' }));
-        return;
-      }
-      const existing = userStore.get(name);
-      const isNew = !existing;
-      const token = existing ? existing.token : newToken();
-      userStore.upsert(name, token);
-      console.log('[用户] ' + (isNew ? '新注册' : '登录') + '：' + name);
+        res.end(JSON.stringify({ ok: false, error, code }));
+      };
+      if (!NAME_RE.test(name)) return bad('昵称需 1-12 位中文/字母/数字/下划线', 'bad_name');
+      const u = userStore.get(name);
+      if (!u) return bad('该昵称尚未注册，请点「注册新用户」', 'not_found');
+      if (!verifyPassword(password, u.pw_hash, u.pw_salt)) return bad('密码错误，再试试', 'pass_wrong');
+      const token = newToken();
+      userStore.touch(name, token);
+      console.log('[用户] 登录：' + name);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, name, token, isNew }));
+      res.end(JSON.stringify({ ok: true, name, token }));
+    });
+    return;
+  }
+
+  /* API：注册（POST /api/register {name, password?}）——昵称唯一；密码可选（设了以后登录必输） */
+  if (req.method === 'POST' && urlPath === '/api/register') {
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.on('end', () => {
+      let name = '', password = '';
+      try {
+        const j = JSON.parse(body || '{}');
+        name = String(j.name || '').trim();
+        password = String(j.password || '');
+      } catch (e) {}
+      const bad = (error, code) => {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error, code }));
+      };
+      if (!NAME_RE.test(name)) return bad('昵称需 1-12 位中文/字母/数字/下划线', 'bad_name');
+      if (userStore.get(name)) return bad('该昵称已注册，请直接登录', 'exists');
+      if (password.length > 64) return bad('密码最长 64 位', 'bad_pass');
+      const token = newToken();
+      const pw = password ? hashPassword(password) : { hash: null, salt: null };
+      userStore.create(name, token, pw.hash, pw.salt);
+      console.log('[用户] 新注册：' + name + (password ? '（已设密码）' : '（免密）'));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, name, token, isNew: true }));
     });
     return;
   }
@@ -161,23 +221,43 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  /* API：皮卡鱼最佳着法（POST /api/bestmove  {fen, movetime?}） */
+  /* API：皮卡鱼最佳着法（POST /api/bestmove  {fen, movetime?, hist?}）
+   * hist = 从标准开局到 fen 的 UCI 着法序列：引擎带完整历史搜索，
+   * 能识别重复局面判和——线下对弈里对手来回走同一着时，皮卡鱼会主动变着不追死循环 */
   if (req.method === 'POST' && urlPath === '/api/bestmove') {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 1e6) req.destroy(); });
     req.on('end', () => {
-      let fen = '', movetime = 2000;
+      let fen = '', movetime = 2000, hist = null;
       try {
         const j = JSON.parse(body || '{}');
         fen = String(j.fen || '');
         movetime = Math.min(8000, Math.max(200, +j.movetime || 2000));
+        if (Array.isArray(j.hist)) {
+          const list = [];
+          for (const u of j.hist.slice(-400)) {
+            if (typeof u === 'string' && /^[a-i][0-9][a-i][0-9]$/.test(u)) list.push(u);
+          }
+          /* 回放校验：hist 必须能从标准开局合法走到 fen，防不同步时引擎算错局面 */
+          try {
+            const st2 = XQ.stateFromFEN(XQ.START_FEN);
+            let ok = true;
+            for (const u of list) {
+              const [fs, ts] = fromUCI(u);
+              const m = XQ.encode(fs, ts);
+              if (!XQ.legalMoves(st2).includes(m)) { ok = false; break; }
+              XQ.make(st2, m);
+            }
+            if (ok && XQ.toFEN(st2) === fen) hist = list;
+          } catch (e) { /* 校验失败按无历史处理 */ }
+        }
       } catch (e) { /* 忽略，按空参处理 */ }
       if (!fen) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: '缺少 fen' }));
         return;
       }
-      pikafishBestMove(fen, movetime).then((r) => {
+      pikafishBestMove(fen, movetime, hist && hist.length ? hist : null).then((r) => {
         let out = { bestmove: r.bestmove, score: r.score, depth: r.depth, kind: r.kind || 'cp', legal: false };
         try {
           const st = XQ.stateFromFEN(fen);
@@ -218,14 +298,16 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); res.end('Forbidden'); return; }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not Found'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',   // 开发迭代频繁，强制浏览器每次校验新文件
+    });
     res.end(data);
   });
 });
 
 /* ---------- WebSocket（RFC6455 子集：text 帧 + ping/pong + close） ---------- */
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const crypto = require('crypto');
 
 function wsAccept(key) { return crypto.createHash('sha1').update(key + GUID).digest('base64'); }
 
