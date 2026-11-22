@@ -92,7 +92,7 @@
       if (b.id === 8 || b.vx !== 0) continue;
       const d = Math.hypot(b.x - cue.x, b.y - cue.y);
       if (d < 300 || d > 1600) continue;
-      if (clearPath(cue, b, lastFrame.balls)) best = Math.max(best, 10);   // 复用泛化 clearPath：帧球数组缺 potted 字段按非 potted 处理
+      if (clearPath(cue, b, lastFrame.balls, [b.id])) best = Math.max(best, 10);   // 忽略被检测球自身（其在终点 t≈1 恒自否定）；帧球数组缺 potted 字段按非 potted 处理
     }
     const nearRail = cue.x < P.BALL_R * 2 || cue.y < P.BALL_R * 2 ||
                      cue.x > P.TABLE_W - P.BALL_R * 2 || cue.y > P.TABLE_H - P.BALL_R * 2;
@@ -107,7 +107,7 @@
       const g = rs.groups[who];
       const mine = g ? balls.filter(b => (b.id <= 7 ? 'solid' : 'stripe') === g) : balls;
       if (!mine.length) return { angle: 0, power: 0.2, spinX: 0, spinY: 0, targetId: null, pocketIdx: -1 };
-      const t = mine[0];
+      const t = mine.sort((a, b) => Math.hypot(a.x - state.cue.x, a.y - state.cue.y) - Math.hypot(b.x - state.cue.x, b.y - state.cue.y))[0];   // mine 是 filter 新数组，可原地排：取距母球最近者，0.25 力度才够得着
       return { angle: Math.atan2(t.y - state.cue.y, t.x - state.cue.x), power: 0.25, spinX: 0, spinY: 0, targetId: t.id, pocketIdx: -1 };
     }
     let best = null, bestScore = -Infinity;
