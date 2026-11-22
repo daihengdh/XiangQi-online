@@ -21,7 +21,7 @@
     };
   }
 
-  /* 球所属：'solid' | 'stripe' | 'black8' | 'cue' */
+  /* 球所属：'solid' | 'stripe' | 'black8' | 'cue'（rs 参数为接口签名保留，组别由 id 唯一决定） */
   function groupOf(rs, id) {
     if (id === 8) return 'black8';
     if (id >= 1 && id <= 7) return 'solid';
@@ -42,32 +42,69 @@
     return !!g && rs.pottedBy[w].filter(id => groupOf(rs, id) === g).length >= 7;
   }
 
-  /* consume：核心判定。深拷贝 rs 不改入参，返回 { rs, outcome } */
+  /* 定组时按新组把双方名下已有进球重新划归：open table 期间双方进的球都记在击球方名下，
+   * 组别揭晓后按归属重算——否则某方组内球滞留对方账上，清组计数永远缺一颗，无法合法打八 */
+  function redistribute(rs, me, myGroup) {
+    const opp = me === 'player' ? 'ai' : 'player';
+    const oppGroup = myGroup === 'solid' ? 'stripe' : 'solid';
+    const mine = rs.pottedBy[me], theirs = rs.pottedBy[opp];
+    rs.pottedBy[me] = mine.filter(id => groupOf(rs, id) === myGroup)
+      .concat(theirs.filter(id => groupOf(rs, id) === myGroup));
+    rs.pottedBy[opp] = theirs.filter(id => groupOf(rs, id) === oppGroup)
+      .concat(mine.filter(id => groupOf(rs, id) === oppGroup));
+  }
+
+  /* consume：核心判定。深拷贝 rs 不改入参，返回 { rs, outcome }。
+   * 犯规置位的 ballInHand 由调用方在自由球执行（摆放母球）完成后重置（Task 12 契约） */
   function consume(rs, ev) {
     rs = JSON.parse(JSON.stringify(rs));
     const me = rs.turn, opp = me === 'player' ? 'ai' : 'player';
     const out = { nextTurn: me, continueShot: false, foul: false, ballInHand: false, gameOver: false, winner: null };
     rs.breakDone = true;
     const myGroup = rs.groups[me];
+    /* 击球前清组快照：是否已清组以击球前状态为准——击球当杆才清组不算（spec 5.4 提前打八判负）。
+     * phase==='black8' 兜底兼容外部手工构造的已清组状态（正常流下 phase='black8' 必有某方已清组，
+     * 且 !canShootBlack8(opp) 保证清组者是对方时不会误归我方） */
+    const canShootBefore = canShootBlack8(rs, me) || (rs.phase === 'black8' && !canShootBlack8(rs, opp));
+    const firstHit = ev.firstHit === undefined ? null : ev.firstHit;   // 缺省字段容错：视同未触球
 
-    /* 记账：本杆打进袋的球归击球方名下（进对方球也记，供连击流转；清组判断按组别过滤） */
-    for (const id of ev.potted) rs.pottedBy[me].push(id);
+    /* 进球记账：黑八不记账（终局用 ev.potted 判定）。已定组按组别归属——己方组球记我名下、
+     * 对方组球划归对方名下（赠球不占对方清组名额）；未定组（open table）暂全记我名下，
+     * 定组那次 consume 按新组重新划归（见 redistribute） */
+    if (myGroup) {
+      const oppGroup = rs.groups[opp];
+      for (const id of ev.potted) {
+        if (id === 8) continue;
+        if (groupOf(rs, id) === myGroup) rs.pottedBy[me].push(id);
+        else if (groupOf(rs, id) === oppGroup) rs.pottedBy[opp].push(id);
+      }
+    } else {
+      for (const id of ev.potted) {
+        if (id === 8) continue;
+        rs.pottedBy[me].push(id);
+      }
+    }
 
     /* 犯规判定（spec 5.3 三类；无库边犯规不判，railContact 不参与） */
     let foul = false, foulMsg = '';
     if (ev.cueBallPotted) { foul = true; foulMsg = '母球落袋'; }
-    else if (ev.firstHit === null) { foul = true; foulMsg = '未触碰任何球'; }
-    else if (ev.firstHit === 8 && !canShootBlack8(rs, me)) { foul = true; foulMsg = '未清完组首触黑八'; }
-    else if (ev.firstHit !== 8 && !isMyBall(rs, me, ev.firstHit)) { foul = true; foulMsg = '首触对方球'; }
+    else if (firstHit === null) { foul = true; foulMsg = '未触碰任何球'; }
+    else if (firstHit === 8 && !canShootBefore) { foul = true; foulMsg = '未清完组首触黑八'; }
+    else if (firstHit !== 8 && !isMyBall(rs, me, firstHit)) { foul = true; foulMsg = '首触对方球'; }
 
-    /* 黑八终局判定（优先于普通犯规流转，spec 5.4）：合法 = 已清组（或本局已进入 black8 阶段且清组的是对方以外的人） */
+    /* 黑八终局判定（spec 5.4，优先于普通犯规流转）：击球前已清组 && 无犯规 && 母球未落 → 胜；
+     * 否则一律判负（击球当杆才清组 / 犯规一票否决 / 母球同落 / 提前打八） */
     if (ev.potted.includes(8)) {
-      const canShoot = canShootBlack8(rs, me) || (rs.phase === 'black8' && !canShootBlack8(rs, opp));
+      const win = canShootBefore && !foul && !ev.cueBallPotted;
       rs.phase = 'over';
       rs.ballInHand = false;
-      if (ev.cueBallPotted) { rs.winner = opp; out.winner = opp; rs.message = '击打黑八时母球同落，判负'; }
-      else if (!canShoot) { rs.winner = opp; out.winner = opp; rs.message = '提前打进黑八，判负'; }
-      else { rs.winner = me; out.winner = me; rs.message = '黑八落袋，获胜'; }
+      if (win) { rs.winner = me; out.winner = me; rs.message = '黑八落袋，获胜'; }
+      else {
+        rs.winner = opp; out.winner = opp;
+        rs.message = ev.cueBallPotted ? '击打黑八时母球同落，判负'
+                   : foul ? '犯规中打进黑八，判负'
+                   : '提前打进黑八，判负';
+      }
       out.gameOver = true;
       return { rs, outcome: out };
     }
@@ -77,13 +114,15 @@
     if (!myGroup && rs.phase !== 'break' && ev.potted.length > 0 && !foul) {
       const solids = ev.potted.filter(id => id >= 1 && id <= 7).length;
       const stripes = ev.potted.filter(id => id >= 9 && id <= 15).length;
-      const hitKind = groupOf(rs, ev.firstHit);
+      const hitKind = groupOf(rs, firstHit);
       if (solids > 0 && stripes === 0 && hitKind === 'solid') {
         rs.groups[me] = 'solid'; rs.groups[opp] = 'stripe'; rs.message = '你方为全色组';
+        redistribute(rs, me, 'solid');
       } else if (stripes > 0 && solids === 0 && hitKind === 'stripe') {
         rs.groups[me] = 'stripe'; rs.groups[opp] = 'solid'; rs.message = '你方为花色组';
+        redistribute(rs, me, 'stripe');
       }
-      /* 两色同进、或进的球与首触异类 → 不定组（spec 修正条目），由下一杆决定 */
+      /* 两色同进、或进的球与首触异类（对方球落袋）→ 不定组（spec 修正条目），由下一杆决定 */
     }
 
     /* 阶段推进 */
