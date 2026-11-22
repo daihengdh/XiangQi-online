@@ -58,27 +58,84 @@
       x: slots[i].x + jx,
       y: slots[i].y + jy,
       vx: 0, vy: 0, sleeping: true,
+      spinX: 0, spinY: 0,               // 旋转占位（Task 4 启用）
     }));
-    return { cue: { x: TABLE_W * 0.25, y: TABLE_H / 2, vx: 0, vy: 0, sleeping: true }, balls };
+    return { cue: { x: TABLE_W * 0.25, y: TABLE_H / 2, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 }, balls };
   }
 
-  /* ---------- 直线运动 + 摩擦 ---------- */
+  /* ---------- 球-球碰撞（解析解 + 步内扫掠推进） ---------- */
+  const E = 0.95;   // 球-球恢复系数
+
+  function resolvePair(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.hypot(dx, dy) || 1e-9;
+    const nx = dx / d, ny = dy / d;                 // 连心线单位法向（a→b）
+    const rvx = b.vx - a.vx, rvy = b.vy - a.vy;     // 相对速度
+    const vn = rvx * nx + rvy * ny;                 // 接近速度（负=靠近）
+    if (vn >= 0) return false;                      // 正在分离，不处理
+    const j = -(1 + E) * vn / 2;                    // 等质量冲量
+    a.vx -= j * nx; a.vy -= j * ny;
+    b.vx += j * nx; b.vy += j * ny;
+    return true;
+  }
+
+  /* 步内扫掠：两球在本 dt 内是否相撞，返回 [0..dt] 内最早碰撞时刻（秒） */
+  function sweep(a, b, dt) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+    const r = BALL_R * 2;
+    const A = rvx * rvx + rvy * rvy;
+    if (A < 1e-12) return Infinity;
+    const B = 2 * (dx * rvx + dy * rvy);
+    const C = dx * dx + dy * dy - r * r;
+    if (C < 0) return 0;                            // 已重叠，立即处理
+    const disc = B * B - 4 * A * C;
+    if (disc < 0 || B >= 0) return Infinity;        // 不相交或正在分离
+    const t = (-B - Math.sqrt(disc)) / (2 * A);
+    return (t >= 0 && t <= dt) ? t : Infinity;
+  }
+
   function step(state, dt) {
     const balls = [state.cue, ...state.balls];
-    for (const b of balls) {
-      if (b.sleeping) continue;
-      let v = Math.hypot(b.vx, b.vy);
-      if (v > 0) {
-        const drop = FRICTION * dt;
-        const nv = Math.max(0, v - drop);
-        const k = nv / v;
-        b.vx *= k; b.vy *= k;
-        b.x += b.vx * dt; b.y += b.vy * dt;
-        v = nv;
+    let remain = dt, guard = 0;
+    while (remain > 1e-9 && guard++ < 8) {
+      // 找最早碰撞
+      let tMin = Infinity, pair = null;
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        const aStill = a.vx === 0 && a.vy === 0;
+        for (let j = i + 1; j < balls.length; j++) {
+          const b = balls[j];
+          if (aStill && b.vx === 0 && b.vy === 0) continue;   // 双方均静止才跳过；只跳外层会漏检「运动球撞静止球」
+          const t = sweep(a, b, remain);
+          if (t < tMin) { tMin = t; pair = [a, b]; }
+        }
       }
-      if (v <= STOP_V) { b.vx = 0; b.vy = 0; b.sleeping = true; }
-      else b.sleeping = false;
+      if (!pair) {                                  // 无碰撞：整体推进
+        for (const b of balls) integrate(b, remain);
+        remain = 0;
+      } else {                                      // 推进到碰撞点，解析解，继续
+        for (const b of balls) integrate(b, tMin);
+        resolvePair(pair[0], pair[1]);
+        remain -= tMin;
+      }
     }
+    if (remain > 1e-9) {                            // 极端连环碰撞超过 8 次子步进：剩余时间并成一次推进
+      for (const b of balls) integrate(b, remain);
+    }
+    // 摩擦 + 静止（沿用 Task 1 逻辑，抽出 applyFriction）
+    for (const b of balls) applyFriction(b, dt);
+  }
+
+  function integrate(b, t) { b.x += b.vx * t; b.y += b.vy * t; }
+
+  function applyFriction(b, dt) {
+    const v = Math.hypot(b.vx, b.vy);
+    if (v <= STOP_V) { b.vx = 0; b.vy = 0; b.sleeping = true; return; }
+    const nv = Math.max(0, v - FRICTION * dt);
+    const k = nv / v;
+    b.vx *= k; b.vy *= k;
+    b.sleeping = false;
   }
 
   function allStopped(state) {
@@ -87,5 +144,5 @@
   }
 
   return { TABLE_W, TABLE_H, BALL_R, DT, FRICTION, STOP_V, V_MAX,
-           rackBalls, step, allStopped };
+           rackBalls, step, allStopped, resolvePair };
 });

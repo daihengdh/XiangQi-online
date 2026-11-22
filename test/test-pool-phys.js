@@ -48,5 +48,35 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(Math.hypot(s.balls[0].vx, s.balls[0].vy) === 0, '停稳后速度归零');
 }
 
+/* ---------- 3. 球-球碰撞 ---------- */
+{
+  const a = { id: 0, x: 1000, y: 800, vx: 500, vy: 0, sleeping: false, spinX: 0, spinY: 0 };
+  const b = { id: 1, x: 1200, y: 800, vx: 0, vy: 0, sleeping: true,  spinX: 0, spinY: 0 };
+  P.resolvePair(a, b);   // 对心正碰
+  /* 对心碰撞：等质量冲量，恢复系数 0.95 → a 保留 (1-e)/2·v0 = 12.5、b 获得 (1+e)/2·v0 = 487.5（分离速度 475 = 0.95·v0）
+   * 注：brief 原稿期望 25/475 对应 e=0.9，与其 E=0.95 参考代码矛盾，实测后按参考代码修正期望值 */
+  near(a.vx, 12.5, 2, '对心正碰后 a 法向速度≈0.025 倍');
+  near(b.vx, 487.5, 2, '对心正碰后 b 获得≈0.975 倍');
+  near(a.vy, 0, 0.001, 'a 无切向分量');
+  near(b.vy, 0, 0.001, 'b 无切向分量');
+}
+{
+  /* 非对心：b 在斜上方，碰后 a 保留切向（y 方向）分量 */
+  const a = { id: 0, x: 1000, y: 800, vx: 500, vy: 0, sleeping: false, spinX: 0, spinY: 0 };
+  const b = { id: 1, x: 1150, y: 750, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 };
+  P.resolvePair(a, b);
+  assert(a.vy !== 0 || a.vx < 500, '非对心碰后 a 速度分解');
+}
+{
+  /* 扫掠：拉满力度两球相对，一个时间步内不穿透 */
+  const s = P.rackBalls();
+  s.cue.x = 1000; s.cue.y = 800; s.cue.vx = P.V_MAX; s.cue.vy = 0; s.cue.sleeping = false;
+  s.balls = [{ id: 1, x: 1800, y: 800, vx: -P.V_MAX, vy: 0, sleeping: false, spinX: 0, spinY: 0 }];
+  for (let i = 0; i < 120; i++) P.step(s, P.DT);
+  const cue = s.cue, one = s.balls[0];
+  const d = Math.hypot(cue.x - one.x, cue.y - one.y);
+  assert(d >= P.BALL_R * 2 - 0.01, `高速对冲不穿透（间距 ${d.toFixed(2)} ≥ ${P.BALL_R * 2}）`);
+}
+
 console.log(`\npool-phys: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
