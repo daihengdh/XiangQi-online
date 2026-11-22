@@ -742,6 +742,46 @@ body {
   .fx-result-btns { flex-wrap: wrap; }
 }
 
+/* ---------- 截图识图支招 ---------- */
+.import-dialog { max-width: 920px; width: 94%; position: relative; }
+#import-loupe {
+  display: block; pointer-events: none; z-index: 30;
+  border: 2px solid var(--gold); border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.55); background: #000;
+}
+.import-btns { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.import-btns button {
+  font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 8px; cursor: pointer;
+  background: linear-gradient(180deg, #6b4a26, #4a3115); color: #f5e7c5; border: 1px solid #9a7038;
+}
+.import-btns button:hover { filter: brightness(1.15); }
+#import-shot {
+  display: block; margin: 10px auto 0; max-width: 100%; max-height: 48vh;
+  cursor: crosshair; border-radius: 8px; border: 1px solid #5b3a16;
+}
+.import-result { margin-top: 12px; }
+.import-opts { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
+.import-opts label { font-size: 14px; color: #5e3a12; }
+.import-opts select {
+  font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid #9a7038; background: #fbf5e3; color: var(--ink);
+}
+#import-apply {
+  font: inherit; font-size: 14.5px; font-weight: 700; padding: 8px 18px; border-radius: 8px; cursor: pointer;
+  background: linear-gradient(180deg, #2e8b57, #1d6b3f); color: #fff; border: 1px solid #57b57a;
+}
+#import-apply:hover { filter: brightness(1.12); }
+#import-preview { display: block; margin: 0 auto; max-width: 100%; max-height: 50vh; border-radius: 8px; border: 1px solid #5b3a16; cursor: pointer; }
+.import-status {
+  margin-top: 10px; min-height: 20px; font-size: 14px; color: #b35c00;
+  background: rgba(212,160,23,.12); border: 1px solid rgba(212,160,23,.35);
+  border-radius: 8px; padding: 6px 12px;
+}
+@media (max-width: 900px) {
+  #import-shot { max-height: 34vh; }
+  #import-preview { max-height: 42vh; }
+}
+
 /* ---------- 沙盘推演 ---------- */
 .sandbox-dialog { max-width: 1020px; width: 94%; }
 .sandbox-stage {

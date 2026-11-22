@@ -46,6 +46,11 @@
         <div class="t">线下对战</div>
         <div class="d">面对面实战辅助<br>点一下录入对方着法<br>最强 AI 为你支招</div>
       </div>
+      <div class="menu-card" id="card-import">
+        <div class="icon">📸</div>
+        <div class="t">识图支招</div>
+        <div class="d">JJ象棋等外部对局截图<br>识别盘面自动摆棋<br>皮卡鱼教你最优一步</div>
+      </div>
     </div>
 
     <!-- 大厅战绩面板 -->
@@ -334,6 +339,37 @@
     </div>
   </div>
 
+  <!-- 截图识图弹窗 -->
+  <div class="overlay" id="dialog-import">
+    <div class="dialog import-dialog">
+      <h2>📸 识图支招 <span style="font-size:14px;color:#8a7048;letter-spacing:0">外部对局截图 → 识别盘面 → 皮卡鱼教你怎么走</span></h2>
+      <div class="room-code-hint">把对局截图 <b>Ctrl+V</b> 粘贴到下方（或选图片 / 直接截取屏幕），再依次点击棋盘上<b>四个角的交叉点</b>：左上 → 右上 → 右下 → 左下。</div>
+      <div class="import-btns">
+        <button id="import-auto-btn">🎯 自动找角</button>
+        <button id="import-file-btn">🗂 选择图片</button>
+        <button id="import-capture-btn">🖥 截取屏幕</button>
+        <button id="import-recalc" style="display:none">↺ 重选四角</button>
+        <input type="file" id="import-file" accept="image/*" style="display:none">
+      </div>
+      <canvas id="import-shot" style="display:none"></canvas>
+      <canvas id="import-loupe" width="150" height="150" style="display:none"></canvas>
+      <div class="import-result" id="import-result" style="display:none">
+        <div class="import-opts">
+          <label>红方在 <select id="import-red-side"><option value="bottom" selected>下方</option><option value="top">上方</option><option value="left">左侧</option><option value="right">右侧</option></select></label>
+          <label>轮到 <select id="import-turn"><option value="red" selected>红方</option><option value="black">黑方</option></select> 走</label>
+          <button id="import-swap" title="如果预览里棋子压不到交叉点（横置的 3D 盘常见），点这个把网格宽高对调后重新识别">⇄ 宽高对调</button>
+          <button id="import-apply" class="primary">✅ 载入对局并支招</button>
+        </div>
+        <canvas id="import-preview" style="display:none"></canvas>
+        <div class="room-code-hint" id="import-tip">识别有误？直接<b>点击格子改子</b>：循环切换 空 → 红方七种 → 黑方七种；带橙色虚线的是没认出兵种的子，必须手改后才能载入。</div>
+      </div>
+      <div class="import-status" id="import-status">等待截图：Ctrl+V 粘贴 / 选择图片 / 截取屏幕</div>
+      <div class="btns">
+        <button id="import-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 用户登录/注册弹窗 -->
   <div class="overlay" id="dialog-user">
     <div class="dialog">
@@ -388,6 +424,7 @@
 <script src="/js/endgames.js"></script>
 <script src="/js/stats.js"></script>
 <script src="/js/board-ui.js"></script>
+<script src="/js/image-import.js"></script>
 <script src="/js/effects.js"></script>
 <script src="/js/audio.js"></script>
 <script src="/js/net.js"></script>

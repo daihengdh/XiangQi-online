@@ -202,6 +202,7 @@
     if (G.mode === 'offline') G.offlineFinalFEN = XQ.toFEN(G.st);
     // 结束后更新界面状态：禁用操作、房间提示、系统消息
     ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = true);
+    if (G.mode === 'offline') $('btn-undo').disabled = false;   // 线下：终局后仍可悔棋继续走
     $('room-code-hint').textContent = '对局已结束';
     $('opp-sub').textContent = '对局结束';
     $('me-sub').textContent = '对局结束';
@@ -240,12 +241,17 @@
         });
       }
     } else if (G.mode === 'offline') {
-      buttons.unshift({
-        text: '📊 复盘分析', primary: true,
+      /* 模拟对弈不设死局：赢了也能悔掉这步换个走法接着下 */
+      buttons.push({
+        text: '↩ 悔棋继续走', primary: true,
+        onClick: () => { undoOfflinePly(); },
+      });
+      buttons.push({
+        text: '📊 复盘分析',
         onClick: () => { SFX.S.click(); offlineReview(); },
       });
       buttons.push({
-        text: '⚔ 再来一局', primary: true,
+        text: '⚔ 再来一局',
         onClick: () => { SFX.S.click(); startOffline(G.mySeat); },
       });
     } else {
@@ -497,11 +503,11 @@
     showPausedUI('已退回皮卡鱼的着法：点击你的棋子 → 再点落点，自己走这步');
   }
 
-  function startOffline(seat) {
+  function startOffline(seat, initFen, autopilotOn) {
     G.mode = 'offline';
     G.mySeat = seat;
     G.aiSeat = 0;
-    G.st = XQ.stateFromFEN(XQ.START_FEN);
+    G.st = XQ.stateFromFEN(initFen || XQ.START_FEN);   // 识图导入可从任意局面开局
     G.notations = [];
     G.offlineLog = [];
     G.offlineFinalFEN = null;
@@ -520,7 +526,7 @@
     $('btn-draw').style.display = 'none';
     $('btn-resign').style.display = 'none';
     document.querySelectorAll('#confirm-bar').forEach(e => e.classList.remove('show'));
-    if ($('autopilot')) $('autopilot').checked = true;   // 每局默认自动替走
+    if ($('autopilot')) $('autopilot').checked = autopilotOn !== false;   // 识图导入默认关闭替走（只给建议，学习模式）
     G.autopilotPaused = false;
     $('evalbar').style.display = 'block';
     $('room-code-hint').textContent = '线下对战辅助';
@@ -531,6 +537,265 @@
     renderNotation();
     refreshClocks();
     afterOfflineMove();
+  }
+
+  /* ---------- 截图识图导入：外部对局截图 → 识别盘面 → 载入支招 ---------- */
+  const IMP = { img: null, corners: [], rect: null, cells: null, capturing: false };
+
+  function importStatus(msg) { $('import-status').textContent = msg; }
+
+  function openImport() {
+    SFX.S.click();
+    IMP.img = null; IMP.corners = []; IMP.rect = null; IMP.cells = null; IMP.capturing = false;
+    $('import-red-side').value = 'bottom';
+    $('import-turn').value = 'red';
+    $('import-shot').style.display = 'none';
+    $('import-result').style.display = 'none';
+    $('import-recalc').style.display = 'none';
+    importStatus('等待截图：Ctrl+V 粘贴 / 选择图片 / 截取屏幕');
+    $('dialog-import').classList.add('show');
+  }
+
+  function closeImport() { $('dialog-import').classList.remove('show'); }
+
+  function importSetImage(img) {
+    /* 限最大边 1600，防巨型截图拖慢矫正 */
+    const s = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.width * s));
+    cv.height = Math.max(1, Math.round(img.height * s));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    IMP.img = cv; IMP.corners = []; IMP.rect = null; IMP.cells = null;
+    const shot = $('import-shot');
+    shot.style.display = '';
+    shot.width = cv.width; shot.height = cv.height;
+    shot.getContext('2d').drawImage(cv, 0, 0);
+    $('import-result').style.display = 'none';
+    $('import-recalc').style.display = 'none';
+    importStatus('已载入截图（' + cv.width + '×' + cv.height + '）：依次点击棋盘四个角的交叉点——左上 → 右上 → 右下 → 左下');
+  }
+
+  function importLoadFile(file) {
+    if (!file || !file.type || !file.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); importSetImage(img); };
+    img.src = url;
+  }
+
+  async function importCaptureScreen() {
+    if (IMP.capturing) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      importStatus('当前浏览器不支持直接截屏，请先截图后 Ctrl+V 粘贴，或点「选择图片」'); return;
+    }
+    IMP.capturing = true;
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const v = document.createElement('video');
+      v.srcObject = stream; v.muted = true;
+      await v.play();
+      await new Promise(r => setTimeout(r, 400));   // 等首帧渲染稳定
+      const cv = document.createElement('canvas');
+      cv.width = v.videoWidth; cv.height = v.videoHeight;
+      cv.getContext('2d').drawImage(v, 0, 0);
+      stream.getTracks().forEach(t => t.stop());
+      importSetImage(cv);
+    } catch (e) {
+      importStatus('截屏取消或失败，可改用 Ctrl+V 粘贴截图');
+    } finally { IMP.capturing = false; }
+  }
+
+  function importShotClick(e) {
+    if (!IMP.img || IMP.corners.length >= 4) return;
+    const shot = $('import-shot');
+    const r = shot.getBoundingClientRect();
+    const x = Math.round((e.clientX - r.left) * shot.width / r.width);
+    const y = Math.round((e.clientY - r.top) * shot.height / r.height);
+    IMP.corners.push([x, y]);
+    $('import-loupe').style.display = 'none';
+    const c2 = shot.getContext('2d');
+    c2.fillStyle = '#ff3b1d'; c2.strokeStyle = '#fff'; c2.lineWidth = 2;
+    c2.beginPath(); c2.arc(x, y, 7, 0, Math.PI * 2); c2.fill(); c2.stroke();
+    c2.font = 'bold 15px sans-serif';
+    c2.fillStyle = '#ff3b1d';
+    c2.fillText('' + IMP.corners.length, x + 9, y - 8);
+    const names = ['左上', '右上', '右下', '左下'];
+    if (IMP.corners.length < 4) {
+      importStatus('已点 ' + IMP.corners.length + ' 个角，下一个：' + names[IMP.corners.length] + '角交叉点');
+    } else {
+      $('import-recalc').style.display = '';
+      $('import-loupe').style.display = 'none';
+      importStatus('识别中…（自动贴合网格）');
+      setTimeout(refineAndDraw, 30);
+    }
+  }
+
+  /* 放大镜：标定四角时跟随鼠标，4× 显示落点周边，保证点在交叉点上 */
+  function importShotMove(e) {
+    if (!IMP.img || IMP.corners.length >= 4) return;
+    const shot = $('import-shot');
+    const loupe = $('import-loupe');
+    const r = shot.getBoundingClientRect();
+    const x = (e.clientX - r.left) * shot.width / r.width;
+    const y = (e.clientY - r.top) * shot.height / r.height;
+    const K = 4, R = 18;   // 4× 放大，取 36×36 原图区域
+    const lc = loupe.getContext('2d');
+    lc.imageSmoothingEnabled = false;
+    lc.fillStyle = '#000';
+    lc.fillRect(0, 0, 150, 150);
+    lc.drawImage(shot, x - R, y - R, R * 2, R * 2, 0, 0, 150, 150);
+    lc.strokeStyle = '#00e5ff'; lc.lineWidth = 1.5;
+    lc.beginPath();
+    lc.moveTo(75, 0); lc.lineTo(75, 62); lc.moveTo(75, 88); lc.lineTo(75, 150);
+    lc.moveTo(0, 75); lc.lineTo(62, 75); lc.moveTo(88, 75); lc.lineTo(150, 75);
+    lc.stroke();
+    lc.strokeStyle = '#ff3b1d';
+    lc.beginPath(); lc.arc(75, 75, 10, 0, Math.PI * 2); lc.stroke();
+    loupe.style.display = '';
+    /* 贴在截图旁边，不挡鼠标 */
+    const wrapR = shot.parentElement.getBoundingClientRect();
+    let lx = e.clientX - wrapR.left + 24, ly = e.clientY - wrapR.top - 75;
+    lx = Math.max(0, Math.min(lx, wrapR.width - 154));
+    ly = Math.max(0, Math.min(ly, wrapR.height - 154));
+    loupe.style.position = 'absolute';
+    loupe.style.left = lx + 'px';
+    loupe.style.top = ly + 'px';
+  }
+  function importShotLeave() { $('import-loupe').style.display = 'none'; }
+
+  function runImport() {
+    importStatus('识别中…');
+    setTimeout(() => {
+      try {
+        IMP.rect = IMGIMP.rectify(IMP.img, IMP.corners);
+        if (!IMP.rect) { importStatus('四个角标定不合法（要点在 4 个不同的交叉点上）——点「重选四角」再来'); return; }
+        IMP.cells = IMGIMP.detect(IMP.rect).cells;
+        const pv = $('import-preview');
+        pv.style.display = '';
+        pv.width = IMGIMP.W; pv.height = IMGIMP.H;
+        drawImportPreview();
+        $('import-result').style.display = '';
+        const pieces = IMP.cells.filter(c => !isNaN(c.p) && c.p !== 0).length;
+        const unknown = IMP.cells.filter(c => isNaN(c.p)).length;
+        importStatus('识别完成：' + pieces + ' 颗棋子' + (unknown ? '，' + unknown + ' 颗未认出（橙圈 ？，点击格子手改）' : '') + '。确认「红方位置 / 轮到谁走」后点「载入对局」。');
+      } catch (err) {
+        importStatus('识别出错：' + (err.message || err));
+      }
+    }, 30);
+  }
+
+  /* 粗四角 → 棋子圆盘拟合吸附到真实网格（点歪一点也能对齐） */
+  function refineAndDraw() {
+    const ref = IMGIMP.refineCorners(IMP.img, IMP.corners);
+    if (ref) {
+      IMP.corners = ref.corners;
+      const c2 = $('import-shot').getContext('2d');
+      c2.clearRect(0, 0, $('import-shot').width, $('import-shot').height);
+      c2.drawImage(IMP.img, 0, 0);
+      c2.fillStyle = '#ff3b1d'; c2.strokeStyle = '#fff'; c2.lineWidth = 2;
+      IMP.corners.forEach(([x, y], k) => {
+        c2.beginPath(); c2.arc(x, y, 7, 0, Math.PI * 2); c2.fill(); c2.stroke();
+        c2.font = 'bold 15px sans-serif';
+        c2.fillStyle = '#ff3b1d';
+        c2.fillText('' + (k + 1), x + 9, y - 8);
+        c2.fillStyle = '#ff3b1d';
+      });
+    }
+    runImport();
+  }
+
+  /* 自动找角：Hough 检测网格线族，成功则直接标角并识别 */
+  function importAutoCorners() {
+    if (!IMP.img) { importStatus('先载入截图（Ctrl+V / 选择图片 / 截取屏幕）'); return; }
+    importStatus('自动找角中…');
+    setTimeout(() => {
+      const res = IMGIMP.autoCorners(IMP.img);
+      if (!res) { importStatus('自动找角失败（画面线条太乱？）——请用鼠标手动点四个角，放大镜会帮你点准'); return; }
+      IMP.corners = res.corners.slice();
+      const shot = $('import-shot');
+      shot.getContext('2d').clearRect(0, 0, shot.width, shot.height);
+      shot.getContext('2d').drawImage(IMP.img, 0, 0);
+      const c2 = shot.getContext('2d');
+      c2.fillStyle = '#ff3b1d'; c2.strokeStyle = '#fff'; c2.lineWidth = 2;
+      IMP.corners.forEach(([x, y], k) => {
+        c2.beginPath(); c2.arc(x, y, 7, 0, Math.PI * 2); c2.fill(); c2.stroke();
+        c2.font = 'bold 15px sans-serif';
+        c2.fillStyle = '#ff3b1d';
+        c2.fillText('' + (k + 1), x + 9, y - 8);
+        c2.fillStyle = '#ff3b1d';
+      });
+      $('import-recalc').style.display = '';
+      $('import-loupe').style.display = 'none';
+      runImport();
+    }, 30);
+  }
+
+  function drawImportPreview() {
+    const pv = $('import-preview');
+    const c2 = pv.getContext('2d');
+    c2.clearRect(0, 0, pv.width, pv.height);
+    c2.drawImage(IMGIMP.annotate(IMP.rect, IMP.cells), 0, 0);
+  }
+
+  function importPreviewClick(e) {
+    if (!IMP.cells) return;
+    const pv = $('import-preview');
+    const r = pv.getBoundingClientRect();
+    const x = (e.clientX - r.left) * pv.width / r.width;
+    const y = (e.clientY - r.top) * pv.height / r.height;
+    const c = Math.round((x - IMGIMP.MARGIN) / IMGIMP.CELL);
+    const rr = Math.round((y - IMGIMP.MARGIN) / IMGIMP.CELL);
+    if (c < 0 || c > 8 || rr < 0 || rr > 9) return;
+    const cell = IMP.cells[rr * 9 + c];
+    /* 循环改子：? / 空 → 红1..7 → 黑1..7 → 空 */
+    const p0 = (isNaN(cell.p) || !cell.p) ? 0 : cell.p;
+    let p;
+    if (p0 === 0) p = 1;
+    else if (p0 > 0) p = p0 === 7 ? -1 : p0 + 1;
+    else p = p0 === -7 ? 0 : p0 + 1;
+    cell.p = p;
+    cell.disc = p !== 0;
+    if (p) cell.side = p > 0 ? 'red' : 'black';
+    drawImportPreview();
+    const unknown = IMP.cells.filter(cc => isNaN(cc.p)).length;
+    importStatus(unknown ? '还有 ' + unknown + ' 颗未认出（橙圈 ？），点击改成具体兵种' : '盘面就绪：确认红方位置与轮次后，点「载入对局并支招」');
+  }
+
+  /* 宽高对调：横置盘的网格 9/10 方向与点角顺序相反时，交换 TR/BL 重识别 */
+  function importSwap() {
+    if (!IMP.corners || IMP.corners.length !== 4) return;
+    SFX.S.click();
+    IMP.corners = [IMP.corners[0], IMP.corners[3], IMP.corners[2], IMP.corners[1]];
+    const shot = $('import-shot');
+    shot.getContext('2d').clearRect(0, 0, shot.width, shot.height);
+    shot.getContext('2d').drawImage(IMP.img, 0, 0);
+    const c2 = shot.getContext('2d');
+    c2.fillStyle = '#ff3b1d'; c2.strokeStyle = '#fff'; c2.lineWidth = 2;
+    IMP.corners.forEach(([x, y], k) => {
+      c2.beginPath(); c2.arc(x, y, 7, 0, Math.PI * 2); c2.fill(); c2.stroke();
+      c2.font = 'bold 15px sans-serif';
+      c2.fillStyle = '#ff3b1d';
+      c2.fillText('' + (k + 1), x + 9, y - 8);
+      c2.fillStyle = '#ff3b1d';
+    });
+    runImport();
+  }
+
+  function importApply() {
+    if (!IMP.cells) return;
+    const unknown = IMP.cells.filter(c => isNaN(c.p)).length;
+    if (unknown) { importStatus('还有 ' + unknown + ' 颗未认出的子（橙圈 ？），先点击改成具体兵种再载入'); return; }
+    const redPos = $('import-red-side').value;
+    const turn = $('import-turn').value === 'red' ? 1 : -1;
+    const fen = IMGIMP.toFEN(IMP.cells, redPos, turn);
+    const st = XQ.stateFromFEN(fen);
+    if (st.kings[0] == null || st.kings[1] == null) { importStatus('盘面上缺帅/将，无法分析——点击对应格子补上'); return; }
+    if (XQ.kingsFacing(st) || XQ.inCheck(st, -st.turn)) {
+      importStatus('盘面不合法：轮到一方走棋时对方却在被将军（或将帅照面）——检查王的周围格子'); return;
+    }
+    closeImport();
+    startOffline(turn, fen, false);
+    setTimeout(() => FX.banner('盘面已导入', { hold: 900 }), 80);
   }
 
   /* ---------- 复盘分析：逐着对比皮卡鱼 + 风格画像 ---------- */
@@ -1100,6 +1365,39 @@
 
   function bindOfflineUI() {
     $('card-offline').onclick = () => { SFX.S.click(); $('dialog-offline').classList.add('show'); };
+    $('card-import').onclick = openImport;
+    $('import-close').onclick = closeImport;
+    $('import-file-btn').onclick = () => { SFX.S.click(); $('import-file').click(); };
+    $('import-file').onchange = (e) => { if (e.target.files[0]) importLoadFile(e.target.files[0]); e.target.value = ''; };
+    $('import-capture-btn').onclick = () => { SFX.S.click(); importCaptureScreen(); };
+    $('import-auto-btn').onclick = () => { SFX.S.click(); importAutoCorners(); };
+    $('import-recalc').onclick = () => {
+      SFX.S.click();
+      IMP.corners = [];
+      $('import-recalc').style.display = 'none';
+      $('import-result').style.display = 'none';
+      const shot = $('import-shot');
+      shot.getContext('2d').clearRect(0, 0, shot.width, shot.height);
+      shot.getContext('2d').drawImage(IMP.img, 0, 0);
+      importStatus('重新点击四个角：左上 → 右上 → 右下 → 左下');
+    };
+    $('import-shot').addEventListener('click', importShotClick);
+    $('import-shot').addEventListener('mousemove', importShotMove);
+    $('import-shot').addEventListener('mouseleave', importShotLeave);
+    $('import-preview').addEventListener('click', importPreviewClick);
+    $('import-swap').onclick = importSwap;
+    $('import-apply').onclick = () => { SFX.S.click(); importApply(); };
+    document.addEventListener('paste', (e) => {
+      if (!$('dialog-import').classList.contains('show')) return;
+      const items = (e.clipboardData || {}).items || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          importLoadFile(it.getAsFile());
+          e.preventDefault();
+          return;
+        }
+      }
+    });
     $('offline-cancel').onclick = () => { SFX.S.click(); $('dialog-offline').classList.remove('show'); };
     $('offline-start').onclick = () => {
       SFX.S.click();
@@ -1751,32 +2049,38 @@
   };
 
   /* ---------- 通用操作按钮 ---------- */
+  /* 线下模式悔棋一手（终局后也可用：拆掉结算浮层接着走，模拟对弈不设死局） */
+  function undoOfflinePly() {
+    if (G.mode !== 'offline' || !G.notations.length) return false;
+    SFX.S.click();
+    G.suggestToken++;
+    XQ.unmake(G.st);
+    G.notations.pop();
+    G.offlineLog.pop();
+    G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
+    G.offlineFinalFEN = null;
+    FX.clear();
+    board.clearHint();
+    ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
+    $('opp-sub').textContent = '真实棋友 · 录入其着法';
+    $('me-sub').textContent = '执' + (G.mySeat === 1 ? '红先行' : '黑后行') + ' · AI 全力支招';
+    redraw();
+    renderNotation();
+    refreshClocks();
+    /* 自动替走模式：悔棋后暂停，由用户确认是否重算（避免与实体棋盘动作打架） */
+    if ($('autopilot').checked) {
+      G.autopilotPaused = true;
+      if (!G.over && G.st.turn === G.mySeat) showPausedUI();
+      else setOfflineWait();
+    } else {
+      afterOfflineMove();
+    }
+    return true;
+  }
+
   $('btn-undo').onclick = () => {
     if (G.mode === 'offline') {
-      if (!G.notations.length) return;
-      SFX.S.click();
-      G.suggestToken++;
-      XQ.unmake(G.st);
-      G.notations.pop();
-      G.offlineLog.pop();
-      G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
-      G.offlineFinalFEN = null;
-      FX.clear();
-      board.clearHint();
-      ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
-      $('opp-sub').textContent = '真实棋友 · 录入其着法';
-      $('me-sub').textContent = '执' + (G.mySeat === 1 ? '红先行' : '黑后行') + ' · AI 全力支招';
-      redraw();
-      renderNotation();
-      refreshClocks();
-      /* 自动替走模式：悔棋后暂停，由用户确认是否重算（避免与实体棋盘动作打架） */
-      if ($('autopilot').checked) {
-        G.autopilotPaused = true;
-        if (!G.over && G.st.turn === G.mySeat) showPausedUI();
-        else setOfflineWait();
-      } else {
-        afterOfflineMove();
-      }
+      undoOfflinePly();
       return;
     }
     if (G.mode === 'pve' || G.mode === 'endgame') {

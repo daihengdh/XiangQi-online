@@ -24,3 +24,6 @@ tools/cloudflared.exe
 # 用户数据库（运行时生成）
 users.db
 users.db-journal
+
+# Python 缓存（tools 临时产物）
+__pycache__/
