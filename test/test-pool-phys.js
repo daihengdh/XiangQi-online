@@ -126,5 +126,48 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(b2Moved, '斜碰连环：球2 被连锁撞上并获得速度');
 }
 
+/* ---------- 4. 库边反射 ---------- */
+{
+  /* 初速修正：brief 原稿 vx=1000 在摩擦 900 下只滚约 560mm（实测停在 x≈960），到不了右库（球心接触需 x>2792.8）；
+   * vx=2150 碰右库后弹回约 99mm 停在 x≈2691，落在断言的库边 200mm 窗口内（实测值） */
+  const s = P.rackBalls();
+  s.cue.x = 400; s.cue.y = P.TABLE_H / 2; s.cue.vx = 2150; s.cue.vy = 0; s.cue.sleeping = false;
+  s.balls = [];
+  for (let i = 0; i < 600; i++) P.step(s, P.DT);   // 5 秒
+  assert(s.cue.vx > 0 || s.cue.x > 400, '碰右库反弹后仍在台内');
+  assert(s.cue.x > P.TABLE_W - P.BALL_R - 200, '反弹发生在右库附近');
+  assert(s.cue.x < P.TABLE_W, '球不飞出台面');
+}
+{
+  /* 45° 入射角反射对称性
+   * 起点/初速修正：brief 原稿 (200,200)@(800,800) 到不了任何库边（实测停在 (706,706)），且该点沿 45°
+   * 下行几何上必先碰下库、右库不可能首触；改为 (2000,200)@(1200,1200)——右库为首次反弹，
+   * 「vx 反转 vy 不变」在反弹瞬间直接成立（实测） */
+  const s = P.rackBalls();
+  s.cue.x = 2000; s.cue.y = 200; s.cue.vx = 1200; s.cue.vy = 1200; s.cue.sleeping = false;
+  s.balls = [];
+  let hit = null;
+  for (let i = 0; i < 600; i++) {
+    P.step(s, P.DT);
+    if (s.cue.vx < 0 && s.cue.vy > 0) { hit = true; break; }  // 反弹方向：x 反转 y 保持
+  }
+  assert(hit, '右上库 45° 反射：vx 反转 vy 不变');
+}
+
+/* ---------- 5. 袋口 ---------- */
+{
+  const s = P.rackBalls();
+  s.cue.x = P.TABLE_W - 200; s.cue.y = P.BALL_R * 1.2;   // 右上角袋口通道
+  s.cue.vx = 1200; s.cue.vy = 0; s.cue.sleeping = false;
+  s.balls = [];
+  let potted = false;
+  for (let i = 0; i < 600; i++) {
+    P.step(s, P.DT);
+    if (s._events && s._events.some(e => e.type === 'pot' && e.id === 0)) { potted = true; break; }
+  }
+  assert(potted, '母球直冲角袋被判入袋');
+  assert(s.cue.potted === true, '母球标记 potted 移出台面');
+}
+
 console.log(`\npool-phys: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

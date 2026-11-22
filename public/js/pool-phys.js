@@ -60,7 +60,64 @@
       vx: 0, vy: 0, sleeping: true,
       spinX: 0, spinY: 0,               // 旋转占位（Task 4 启用）
     }));
-    return { cue: { x: TABLE_W * 0.25, y: TABLE_H / 2, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 }, balls };
+    // 母球 id=0（袋口事件/规则引擎用）；_events 为本杆事件收集器（beginShot 重置）
+    return { cue: { id: 0, x: TABLE_W * 0.25, y: TABLE_H / 2, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 }, balls, _events: [] };
+  }
+
+  /* ---------- 库边与袋口 ---------- */
+  const RAIL_E = 0.75;   // 库边恢复系数
+  /* 袋口捕获圆：四角 r=80，中袋 r=70；角袋心在台角内缩 60mm，中袋心在长边中线上 */
+  const POCKETS = [
+    { x: 60,               y: 60,    r: 80 }, { x: TABLE_W / 2, y: 0,   r: 70 }, { x: TABLE_W - 60, y: 60, r: 80 },
+    { x: 60,               y: TABLE_H - 60, r: 80 }, { x: TABLE_W / 2, y: TABLE_H, r: 70 }, { x: TABLE_W - 60, y: TABLE_H - 60, r: 80 },
+  ];
+  /* 库边线段：上下各两段（被中袋打断），左右各一段；内缩 BALL_R（球心活动范围） */
+  const IN = BALL_R;
+  const CUSHIONS = [
+    { x1: IN,              y1: IN,            x2: TABLE_W / 2 - 70, y2: IN },             // 上左
+    { x1: TABLE_W / 2 + 70, y1: IN,           x2: TABLE_W - IN,     y2: IN },             // 上右
+    { x1: IN,              y1: TABLE_H - IN,  x2: TABLE_W / 2 - 70, y2: TABLE_H - IN },   // 下左
+    { x1: TABLE_W / 2 + 70, y1: TABLE_H - IN, x2: TABLE_W - IN,     y2: TABLE_H - IN },   // 下右
+    { x1: IN,              y1: IN,            x2: IN,               y2: TABLE_H - IN },   // 左
+    { x1: TABLE_W - IN,    y1: IN,            x2: TABLE_W - IN,     y2: TABLE_H - IN },   // 右
+  ];
+
+  /* 击球前重置事件收集器 */
+  function beginShot(state) { state._events = []; }
+
+  /* 球-线段碰撞：距离小于 R 且朝线段运动 → 反射（仅法向分量 × -RAIL_E） */
+  function railCollide(state, b) {
+    if (b.potted) return;
+    for (const p of POCKETS) {                        // 袋口优先：球心进捕获圆即入袋
+      if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
+        b.potted = true; b.vx = 0; b.vy = 0; b.sleeping = true;
+        state._events.push({ type: 'pot', id: b.id });
+        return;
+      }
+    }
+    for (const c of CUSHIONS) {
+      // 点到线段最近点
+      const wx = c.x2 - c.x1, wy = c.y2 - c.y1;
+      const L2 = wx * wx + wy * wy;
+      let t = ((b.x - c.x1) * wx + (b.y - c.y1) * wy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      const px = c.x1 + t * wx, py = c.y1 + t * wy;
+      const dx = b.x - px, dy = b.y - py;
+      const d = Math.hypot(dx, dy);
+      if (d < BALL_R && d > 1e-9) {
+        let nx = dx / d, ny = dy / d;                 // 内法向（指向球）
+        // 高速球一个时间步可跨过库边线，跨线后「指向球」的法向翻向台外、vn>0 会漏反
+        // （实测 V_MAX 直射右库飞到 x≈14310 出台）。法向背离台心时翻回内法向，保证任何速度都弹回台内
+        if (nx * (TABLE_W / 2 - px) + ny * (TABLE_H / 2 - py) < 0) { nx = -nx; ny = -ny; }
+        const vn = b.vx * nx + b.vy * ny;
+        if (vn < 0) {                                 // 朝库运动才反射
+          b.x = px + nx * BALL_R; b.y = py + ny * BALL_R;   // 推出嵌入
+          b.vx -= (1 + RAIL_E) * vn * nx;
+          b.vy -= (1 + RAIL_E) * vn * ny;
+          state._events.push({ type: 'rail', id: b.id });
+        }
+      }
+    }
   }
 
   /* ---------- 球-球碰撞（解析解 + 步内扫掠推进） ---------- */
@@ -106,6 +163,7 @@
         const aStill = a.vx === 0 && a.vy === 0;
         for (let j = i + 1; j < balls.length; j++) {
           const b = balls[j];
+          if (a.potted || b.potted) continue;           // 入袋球已离台（brief：从台面移除），不参与碰撞
           if (aStill && b.vx === 0 && b.vy === 0) continue;   // 双方均静止才跳过；只跳外层会漏检「运动球撞静止球」
           const t = sweep(a, b, remain);
           if (t < tMin) { tMin = t; pair = [a, b]; }
@@ -113,15 +171,18 @@
       }
       if (!pair) {                                  // 无碰撞：整体推进
         for (const b of balls) integrate(b, remain);
+        for (const b of balls) if (b.vx !== 0 || b.vy !== 0) railCollide(state, b);   // 运动球查库边/袋口
         remain = 0;
       } else {                                      // 推进到碰撞点，解析解，继续
         for (const b of balls) integrate(b, tMin);
         resolvePair(pair[0], pair[1]);
+        for (const b of balls) if (b.vx !== 0 || b.vy !== 0) railCollide(state, b);   // 撞后新方向立刻查库
         remain -= tMin;
       }
     }
     if (remain > 1e-9) {                            // 极端连环碰撞超过 8 次子步进：剩余时间并成一次推进
       for (const b of balls) integrate(b, remain);
+      for (const b of balls) if (b.vx !== 0 || b.vy !== 0) railCollide(state, b);
     }
     // 摩擦 + 静止（沿用 Task 1 逻辑，抽出 applyFriction）
     for (const b of balls) applyFriction(b, dt);
@@ -144,5 +205,6 @@
   }
 
   return { TABLE_W, TABLE_H, BALL_R, DT, FRICTION, STOP_V, V_MAX,
-           rackBalls, step, allStopped, resolvePair };
+           rackBalls, step, allStopped, resolvePair,
+           CUSHIONS, POCKETS, beginShot, railCollide };
 });
