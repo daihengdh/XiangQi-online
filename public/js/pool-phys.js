@@ -114,6 +114,12 @@
           b.x = px + nx * BALL_R; b.y = py + ny * BALL_R;   // 推出嵌入
           b.vx -= (1 + RAIL_E) * vn * nx;
           b.vy -= (1 + RAIL_E) * vn * ny;
+          // 左右塞：反弹瞬间把旋转折算为出射角偏移（出射角 += spinX·0.5 弧度，brief 参考代码）
+          if (b.id === 0 && b.spinX) {
+            const ang = Math.atan2(b.vy, b.vx) + b.spinX * 0.5;
+            const sp = Math.hypot(b.vx, b.vy);
+            b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp;
+          }
           state._events.push({ type: 'rail', id: b.id });
         }
       }
@@ -122,17 +128,46 @@
 
   /* ---------- 球-球碰撞（解析解 + 步内扫掠推进） ---------- */
   const E = 0.95;   // 球-球恢复系数
+  const SPIN_DECAY = 0.6;        // 每秒旋转保留率
+  const SPIN_FOLLOW = 0.55;      // 高/低杆碰后折算比例（调参入口）
 
-  function resolvePair(a, b) {
+  function resolvePair(state, a, b) {
+    // 兼容旧两参直调 resolvePair(a, b)：无 state 时只做冲量解析，不记首触、不做旋转折算
+    if (b === undefined) { b = a; a = state; state = null; }
     const dx = b.x - a.x, dy = b.y - a.y;
     const d = Math.hypot(dx, dy) || 1e-9;
     const nx = dx / d, ny = dy / d;                 // 连心线单位法向（a→b）
     const rvx = b.vx - a.vx, rvy = b.vy - a.vy;     // 相对速度
     const vn = rvx * nx + rvy * ny;                 // 接近速度（负=靠近）
     if (vn >= 0) return false;                      // 正在分离，不处理
+    const prevAx = a.vx, prevAy = a.vy;             // 碰前速度（冲量施加前先存，旋转折算取方向用）
+    const prevBx = b.vx, prevBy = b.vy;
     const j = -(1 + E) * vn / 2;                    // 等质量冲量
     a.vx -= j * nx; a.vy -= j * ny;
     b.vx += j * nx; b.vy += j * ny;
+    const cueIsA = a.id === 0, cueIsB = b.id === 0; // 母球在哪一方（目标球滚过来撞静止母球时母球可能是 b）
+    if (state && (cueIsA || cueIsB)) {
+      if (!state._events.some(e => e.type === 'firstHit'))    // 本杆首触只记一次
+        state._events.push({ type: 'firstHit', id: cueIsA ? b.id : a.id });
+      const cue = cueIsA ? a : b;
+      if (cue.spinY) {
+        // 高/低杆碰后折算（无 clamp 版本）：fwd 以母球碰前速度为基准（SF=0.55 下正碰后高杆 ≈+0.44v、
+        // 低杆 ≈-0.415v），fwd>0 沿碰前方向前补=高杆，fwd<0 沿碰前方向后拉=低杆
+        const pvx = cueIsA ? prevAx : prevBx, pvy = cueIsA ? prevAy : prevBy;
+        const pl = Math.hypot(pvx, pvy) || 1;
+        const s0 = Math.hypot(cue.vx, cue.vy);        // 冲量施加后、折算前的速度
+        const fwd = cue.spinY * SPIN_FOLLOW * pl;
+        cue.vx += (pvx / pl) * fwd;
+        cue.vy += (pvy / pl) * fwd;
+        // 总速度防护（Task 4 裁决3）：折算不许把母球加速到超过碰前速度模长——旋转无界正反馈会爆炸
+        // （实测 SF=3 时母球反超目标球反复再碰，速度几何级升至 5.4M mm/s 撞 12s 上限）。
+        // 下限取 max(pl, s0)：母球作为被撞方时冲量赋予的速度可超过自身碰前模长（静止被滚入），
+        // 只封「折算加成」不没收冲量结果，否则残旋母球被撞会被缩没冻结
+        const cap = Math.max(pl, s0);
+        const nv = Math.hypot(cue.vx, cue.vy);
+        if (nv > cap) { const k = cap / nv; cue.vx *= k; cue.vy *= k; }
+      }
+    }
     return true;
   }
 
@@ -175,7 +210,7 @@
         remain = 0;
       } else {                                      // 推进到碰撞点，解析解，继续
         for (const b of balls) integrate(b, tMin);
-        resolvePair(pair[0], pair[1]);
+        resolvePair(state, pair[0], pair[1]);
         for (const b of balls) if (b.vx !== 0 || b.vy !== 0) railCollide(state, b);   // 撞后新方向立刻查库
         remain -= tMin;
       }
@@ -204,7 +239,67 @@
     return balls.every(b => b.vx === 0 && b.vy === 0);
   }
 
+  /* ---------- simulate：spec 4.6 纯函数接口（黑八场景模拟副本隔离，供 UI 播帧 / AI 前向模拟复用） ---------- */
+
+  /* simulate：深拷贝 → 施加初速与旋转 → 复用 step 循环推进至全停 → 抽帧 + 汇总事件 */
+  function simulate(state, shot) {
+    const st = cloneState(state);
+    beginShot(st);
+    const v = shot.power * V_MAX;
+    st.cue.vx = Math.cos(shot.angle) * v;
+    st.cue.vy = Math.sin(shot.angle) * v;
+    st.cue.sleeping = false;
+    st.cue.spinX = shot.spinX || 0;
+    st.cue.spinY = shot.spinY || 0;
+    const frames = [];
+    let frameTick = 0;
+    let hitFrame = null, hitSeen = false;        // hitFrame：firstHit 发生后 push 的首个快照帧（Task 4 裁决1）
+    const FRAME_EVERY = 3;                       // 每 3 个物理步记录一帧（40fps 插值源）
+    for (let i = 0; i < 120 * 12 && !allStopped(st); i++) {   // 上限 12s 防死循环
+      // 旋转每步衰减：0.6^(DT) → 每秒保留 SPIN_DECAY
+      const decay = Math.pow(SPIN_DECAY, DT);
+      st.cue.spinX *= decay; st.cue.spinY *= decay;
+      step(st, DT);
+      if (!hitSeen && st._events.some(e => e.type === 'firstHit')) hitSeen = true;   // 本步内发生首触
+      if (++frameTick % FRAME_EVERY === 0) {
+        const f = snapshot(st);
+        frames.push(f);
+        if (hitSeen && !hitFrame) hitFrame = f;
+      }
+    }
+    const fin = snapshot(st);
+    frames.push(fin);                            // 末帧 = 全停终局（UI syncFromSim / AI 走位评估用）
+    if (hitSeen && !hitFrame) hitFrame = fin;    // 首触发生在收尾（其后无周期帧）：末帧兜底
+    // 汇总 spec 4.6 事件（Task 3 裁决形态：potted 是球对象 flag，事件为 {type:'pot', id}）
+    const potted = st._events.filter(e => e.type === 'pot' && e.id !== 0).map(e => e.id);
+    const cuePot = st._events.some(e => e.type === 'pot' && e.id === 0);
+    const fh = st._events.find(e => e.type === 'firstHit');
+    const rail = st._events.some(e => e.type === 'rail');
+    return { frames, hitFrame, events: {
+      firstHit: fh ? fh.id : null,
+      potted, cueBallPotted: cuePot, railContact: rail,
+    }};
+  }
+
+  /* 深拷贝：球对象展开即含 potted flag；_events 归零（本杆事件从 simulate 内重新收集） */
+  function cloneState(s) {
+    const st = {
+      cue: { ...s.cue },
+      balls: s.balls.map(b => ({ ...b })),
+      _events: [],
+    };
+    if (st.cue.id === undefined) st.cue.id = 0;   // 防御（Task 4 裁决4）：外部构造的 cue 可能缺 id
+                                                  // （如 Task 10 测试字面量），缺 id 会让首触检测永不命中
+    return st;
+  }
+
+  function snapshot(s) {
+    // cue 带上 vx/vy：末帧母球速度供旋转现象断言与走位评估消费（brief 快照只含 xy，测试读 last.cue.vx）
+    return { cue: { x: s.cue.x, y: s.cue.y, vx: s.cue.vx, vy: s.cue.vy },
+             balls: s.balls.map(b => ({ id: b.id, x: b.x, y: b.y, vx: b.vx, vy: b.vy })) };
+  }
+
   return { TABLE_W, TABLE_H, BALL_R, DT, FRICTION, STOP_V, V_MAX,
-           rackBalls, step, allStopped, resolvePair,
+           rackBalls, step, allStopped, resolvePair, simulate,
            CUSHIONS, POCKETS, beginShot, railCollide };
 });

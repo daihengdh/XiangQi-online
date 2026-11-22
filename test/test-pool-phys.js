@@ -169,5 +169,44 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(s.cue.potted === true, '母球标记 potted 移出台面');
 }
 
+/* ---------- 6. 旋转 ---------- */
+{
+  /* 低杆：直球打目标球正碰，母球碰后回缩（vx 变负） */
+  const state = P.rackBalls();
+  state.cue.x = 800; state.cue.y = P.TABLE_H / 2; state.cue.vx = 0; state.cue.vy = 0;
+  state.balls = [{ id: 1, x: 1100, y: P.TABLE_H / 2, vx: 0, vy: 0, spinX: 0, spinY: 0 }];
+  const r = P.simulate(state, { angle: 0, power: 0.5, spinX: 0, spinY: -0.8 });
+  assert(r.events.firstHit === 1, '低杆正碰：首触 1 号球');
+  assert(state.cue.vx === 0 && state.cue.vy === 0, 'simulate 不改入参（深拷贝隔离）');
+  /* 原 brief 断言读末帧速度（「目标球被打向 +x」+「低杆使母球碰后速度小于目标球（回缩趋势）」），
+   * 但末帧 = allStopped 退出后 push 的全停终局快照，速度恒为 0——实测 3 断言任何实现/调参不可满足，
+   * Task 4 裁决改读 hitFrame（firstHit 事件发生后 push 的首个快照帧），原断言文字保留在此作改法依据 */
+  const hf = r.hitFrame;
+  assert(hf && hf.cue.vx < hf.balls.find(b => b.id === 1).vx, '低杆回缩趋势：碰后母球速度小于目标球');
+}
+{
+  /* 高杆：同局面 spinY=+0.8，母球碰后仍向 +x（跟进） */
+  const state = P.rackBalls();
+  state.cue.x = 800; state.cue.y = P.TABLE_H / 2;
+  state.balls = [{ id: 1, x: 1100, y: P.TABLE_H / 2, vx: 0, vy: 0, spinX: 0, spinY: 0 }];
+  const r = P.simulate(state, { angle: 0, power: 0.5, spinX: 0, spinY: 0.8 });
+  /* 原 brief 断言「高杆跟进：母球碰后保持大部分前向速度」（末帧 cue.vx > tgt.vx*0.8）同上不可满足；
+   * Task 4 裁决改读 hitFrame、阈值 0.8→0.3（无旋转时碰后仅 0.025v < 0.285v 断言失败，真正区分旋转效果） */
+  const hf = r.hitFrame;
+  assert(hf && hf.cue.vx > hf.balls.find(b => b.id === 1).vx * 0.3, '高杆跟进：母球碰后保持显著前向速度');
+}
+
+/* ---------- 7. simulate 事件完整性 ---------- */
+{
+  const state = P.rackBalls();
+  state.balls = [];                                  // 只有母球，打向右库
+  state.cue.x = 800; state.cue.y = P.TABLE_H / 2;
+  const r = P.simulate(state, { angle: 0, power: 0.4, spinX: 0, spinY: 0 });
+  assert(r.events.firstHit === null, '空台未触球 firstHit=null');
+  assert(r.events.railContact === true, '碰库 railContact=true');
+  assert(Array.isArray(r.events.potted) && r.events.potted.length === 0, 'potted 为数组');
+  assert(r.frames.length > 10, 'frames 有插值帧');
+}
+
 console.log(`\npool-phys: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
