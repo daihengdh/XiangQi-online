@@ -187,6 +187,77 @@
     G.angle = Math.atan2(m.y - G.state.cue.y, m.x - G.state.cue.x);
   });
 
+  /* ---------- 拉杆 ---------- */
+  let pullStart = null;
+  cv.addEventListener('mousedown', e => {
+    if (!G || G.rs.turn !== 'player') return;
+    if (G.phase === 'aim') { G.phase = 'pull'; G.power = 0; pullStart = toLogic(e); }
+    else if (G.phase === 'pull') { /* 继续调整 */ }
+  });
+  cv.addEventListener('mousemove', e => {
+    if (!G || G.phase !== 'pull' || G.rs.turn !== 'player') return;
+    const m = toLogic(e);
+    /* 拉杆距离 = 鼠标在出杆反方向上的投影 */
+    const dx = m.x - G.state.cue.x, dy = m.y - G.state.cue.y;
+    const back = -(dx * Math.cos(G.angle) + dy * Math.sin(G.angle));
+    G.power = Math.min(1, Math.max(0, back / 300));
+    updatePowerBar(G.power);
+  });
+  window.addEventListener('mouseup', () => {
+    if (!G || G.phase !== 'pull' || G.rs.turn !== 'player') return;
+    const power = G.power || 0;
+    if (power < 0.05) { G.phase = 'aim'; updatePowerBar(0); return; }   // 归零取消
+    const shot = { angle: G.angle, power, spinX: (G.spin || {}).x || 0, spinY: (G.spin || {}).y || 0 };
+    fireShot(shot, 'player');
+  });
+
+  function updatePowerBar(p) {
+    $('pool-power-fill').style.width = (p * 100).toFixed(0) + '%';
+    $('pool-power-num').textContent = (p * 100).toFixed(0) + '%';
+  }
+
+  /* ---------- 出杆播放 ---------- */
+  function fireShot(shot, who) {
+    G.phase = 'rolling';
+    const r = P.simulate(G.state, shot);
+    G.lastSim = r;                    // Task 12 用来判定流转
+    playFrames(r.frames, () => {
+      syncFromSim(r);                 // 用 simulate 末帧覆盖 G.state（simulate 深拷贝隔离了入参）
+      G.phase = 'aim';
+      G.power = 0; updatePowerBar(0);   // 力度条复位，防下一杆误用残留力度
+      G.onShotDone && G.onShotDone(r.events, who);   // Task 12 接规则引擎
+    });
+  }
+
+  function playFrames(frames, done) {
+    let i = 0;
+    const timer = setInterval(() => {
+      if (!G) { clearInterval(timer); return; }   // 播放中离开对局（G 置空）：终止计时器，不再回写
+      const f = frames[i++];
+      if (!f) { clearInterval(timer); done(); return; }
+      G.state.cue.x = f.cue.x; G.state.cue.y = f.cue.y;
+      for (const fb of f.balls) {
+        const b = G.state.balls.find(x => x.id === fb.id);
+        if (b) { b.x = fb.x; b.y = fb.y; }
+      }
+    }, 25);   // 40fps 播 frames（FRAME_EVERY=3 → 物理 120Hz/3=40Hz 帧率，天然同步）
+  }
+
+  /* syncFromSim：simulate 末帧快照只含 id/x/y（无 potted 字段）→
+   * 按 r.events.potted（数组）+ cueBallPotted 标记 G.state 对应球 potted=true（含母球），
+   * 末帧坐标只同步未入袋的球 */
+  function syncFromSim(r) {
+    const last = r.frames[r.frames.length - 1];
+    G.state.cue.x = last.cue.x; G.state.cue.y = last.cue.y;
+    if (r.events.cueBallPotted) G.state.cue.potted = true;
+    for (const fb of last.balls) {
+      const b = G.state.balls.find(x => x.id === fb.id);
+      if (!b) continue;
+      if (r.events.potted.includes(fb.id)) b.potted = true;
+      else { b.x = fb.x; b.y = fb.y; }
+    }
+  }
+
   /* ---------- 渲染循环 ---------- */
   let rafId = 0;
   function loop() { render(); rafId = requestAnimationFrame(loop); }
