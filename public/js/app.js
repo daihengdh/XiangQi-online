@@ -2225,12 +2225,10 @@
     }
   };
 
-  $('btn-back').onclick = () => {
-    SFX.S.click();
-    if (G.mode === 'pvp' && G.net) {
-      if (confirm('离开将放弃当前对局，确定？')) { G.net.leave(); G.netRoom = null; }
-      else return;
-    }
+  /* 拆除一局进行中的象棋对局（清理序列与原 btn-back 完全一致）：停沙盘演示、关沙盘弹窗、
+   * 回大厅态、清局势条、作废在算 AI/支招、停棋钟、清特效、收残局条。
+   * btn-back 与下拉框切换离开象棋（leaveCurrentGame 的 chess 分支）共用 */
+  function abandonChessGame() {
     sbStopDemo && sbStopDemo();
     $('dialog-sandbox') && $('dialog-sandbox').classList.remove('show');
     G.mode = 'lobby';
@@ -2239,6 +2237,15 @@
     if (G.clockTimer) clearInterval(G.clockTimer);
     FX.clear();
     $('eg-bar').classList.remove('show');
+  }
+
+  $('btn-back').onclick = () => {
+    SFX.S.click();
+    if (G.mode === 'pvp' && G.net) {
+      if (confirm('离开将放弃当前对局，确定？')) { G.net.leave(); G.netRoom = null; }
+      else return;
+    }
+    abandonChessGame();
     showScene('lobby');
     updateLobbyNet();
     renderStatsPanel();   // 回大厅刷新战绩
@@ -2274,7 +2281,7 @@
   }
   function leaveCurrentGame() {
     if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) PoolUI.leave();
-    else showScene('lobby');   // 复用 app.js 现有 showScene
+    else { abandonChessGame(); showScene('lobby'); }   // 象棋在局：走与 btn-back 相同的拆除序列
   }
 
   let soundOn = true;   // 音效开关状态（audio.js 未暴露查询，用本地变量记录；原文本匹配法永远判 false 导致切不了静音）
