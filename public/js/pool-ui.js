@@ -23,7 +23,7 @@
     cv.getContext('2d').setTransform(dpr * SCALE, 0, 0, dpr * SCALE, 0, 0);
   }
 
-  /* 手机/窄屏：球桌整体缩放（照 app.js fitBoard 写法；toLogic 用实时 rect，天然兼容缩放） */
+  /* 手机/窄屏：球桌整体缩放（照 app.js fitBoard 写法；toLogic 除数按 rect 实宽派生，缩放感知） */
   function fitPoolScale() {
     const wrap = $('pool-wrap');
     const scaleEl = $('pool-scale');
@@ -41,10 +41,14 @@
     }
   }
 
-  /* 鼠标位置 → 逻辑 mm 坐标 */
+  /* 鼠标位置 → 逻辑 mm 坐标。除数按 rect 实宽派生（k = 画布 CSS 宽 / 逻辑宽 = SCALE×s）：
+   * 窄屏 fitPoolScale 给 #pool-scale 加 scale(s) 变换后，getBoundingClientRect 返回缩放后尺寸，
+   * 恒除 SCALE 会把坐标膨胀 1/s 倍（s≈0.25 时拖 1/4 距离即满力）。画布 CSS 高宽比恒等于
+   * TABLE_H/W（transform-origin top left），用 width 派生即可同时覆盖 x/y */
   function toLogic(e) {
     const r = $('pool-board').getBoundingClientRect();
-    return { x: (e.clientX - r.left) / SCALE, y: (e.clientY - r.top) / SCALE };
+    const k = r.width / P.TABLE_W;   // = SCALE×s（s=1 时恰为 SCALE，与未缩放行为一致）
+    return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k };
   }
 
   /* 渲染：台面、库边、袋口、球、球杆、辅助线 */
