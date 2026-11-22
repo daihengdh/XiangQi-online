@@ -323,6 +323,18 @@
     </div>
   </div>
 
+  <!-- 切换游戏确认弹窗（P-5：原生 confirm 在键盘逐键 change/自动化路径下不可靠，改页内 DOM 确认） -->
+  <div class="overlay" id="dialog-switch">
+    <div class="dialog">
+      <h2>切换游戏</h2>
+      <div class="room-code-hint" id="switch-hint">当前对局将丢失，确定切换？</div>
+      <div class="btns">
+        <button id="switch-cancel">取消</button>
+        <button id="switch-ok" class="primary">确认切换</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 桌球开局弹窗 -->
   <div class="overlay" id="dialog-pool">
     <div class="dialog">

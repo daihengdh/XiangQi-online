@@ -2251,15 +2251,30 @@
     renderStatsPanel();   // 回大厅刷新战绩
   };
 
-  /* ---------- 游戏切换下拉框 ---------- */
+  /* ---------- 游戏切换下拉框 ----------
+   * P-5 根因（Task 14 验收：确认 accept 后场景未切换）：原生 confirm() 在 change 事件内不可靠——
+   * browser-use/Playwright 环境对未注册 handler 的原生对话框默认自动 dismiss（confirm 恒 false），
+   * 代码走了取消分支（reset select + return）→ 场景不变；键盘逐键 change + 同步原生弹窗同样脆弱。
+   * 改页内确认弹窗（DOM 按钮，真实/自动化路径确定性一致），确认后 applySwitch 走
+   * leaveCurrentGame（两分支均含 updateLobbyNet/renderStatsPanel 大厅刷新）+ 卡片组/mode-tag 更新 */
   const gameSwitch = document.getElementById('game-switch');
+  let pendingSwitch = null;   // 确认弹窗挂起的目标（'pool'|'chess'）
   gameSwitch.addEventListener('change', () => {
     const want = gameSwitch.value;
-    if (want === currentSceneGame()) return;
-    if (isInGame()) {
-      if (!confirm('当前对局将丢失，确定切换？')) { gameSwitch.value = currentSceneGame(); return; }
-      leaveCurrentGame();
+    if (want === currentSceneGame()) {
+      if (pendingSwitch !== null) { pendingSwitch = null; $('dialog-switch').classList.remove('show'); }   // 弹窗挂着又拨回原游戏：视为取消
+      return;
     }
+    if (isInGame()) {
+      pendingSwitch = want;
+      $('switch-hint').textContent = '当前对局将丢失，确定切换到「' + (want === 'pool' ? '桌球对战' : '象棋对战') + '」？';
+      $('dialog-switch').classList.add('show');
+      return;
+    }
+    applySwitch(want);
+  });
+  function applySwitch(want) {
+    if (isInGame()) leaveCurrentGame();   // 含 pool/chess 两分支的大厅刷新（连接状态+战绩面板）
     if (want === 'pool') {
       document.getElementById('menu-cards-chess').style.display = 'none';
       document.getElementById('menu-cards-pool').style.display = '';
@@ -2269,7 +2284,19 @@
       document.getElementById('menu-cards-pool').style.display = 'none';
       document.getElementById('mode-tag').textContent = '大厅';
     }
-  });
+  }
+  $('switch-ok').onclick = () => {
+    SFX.S.click();
+    $('dialog-switch').classList.remove('show');
+    const want = pendingSwitch; pendingSwitch = null;
+    applySwitch(want);
+  };
+  $('switch-cancel').onclick = () => {
+    SFX.S.click();
+    $('dialog-switch').classList.remove('show');
+    pendingSwitch = null;
+    gameSwitch.value = currentSceneGame();   // 取消：下拉框回弹当前场景游戏
+  };
 
   function currentSceneGame() {
     if (document.getElementById('scene-pool').classList.contains('active')) return 'pool';
