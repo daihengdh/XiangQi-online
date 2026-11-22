@@ -14,28 +14,39 @@
 
   let G = null;   // 全局球局状态：{ state, rs, level, first, phase: 'aim'|'pull'|'rolling'|'ai-thinking'|'ball-in-hand'|'over', angle, power, spin, mouse }
 
-  /* 逻辑 mm → canvas px：球桌画布固定 1420×890（0.5 缩放），HiDPI 放大 */
-  const SCALE = 0.5;
+  /* 逻辑 mm → canvas px：球桌画布 2850×1580 逻辑尺寸，SCALE 动态（P-1：随视口宽收缩，保球桌+侧栏同屏），
+   * HiDPI 放大；toLogic 按 rect 实宽派生天然兼容任意 SCALE */
+  let SCALE = 0.5;
+  /* 球桌可用宽度 = 视口宽 − 侧栏与场景留白。侧栏宽取自 CSS 断点（>1100px 340 / 901-1100px 300；
+   * ≤900px 时侧栏换行到下方不再占位，只留场景 padding 28 + flex gap 14 ≈ 42） */
+  function sidebarReserve() {
+    if (window.innerWidth <= 900) return 42;
+    return (window.innerWidth <= 1100 ? 300 : 340) + 42;
+  }
   function fitCanvas() {
     const cv = $('pool-board');
     const dpr = window.devicePixelRatio || 1;
+    SCALE = Math.max(0.25, Math.min(0.5, (window.innerWidth - sidebarReserve()) / P.TABLE_W));
     const w = P.TABLE_W * SCALE, h = P.TABLE_H * SCALE;
     cv.width = w * dpr; cv.height = h * dpr;
     cv.style.width = w + 'px'; cv.style.height = h + 'px';
     cv.getContext('2d').setTransform(dpr * SCALE, 0, 0, dpr * SCALE, 0, 0);
   }
 
-  /* 手机/窄屏：球桌整体缩放（照 app.js fitBoard 写法；toLogic 除数按 rect 实宽派生，缩放感知） */
+  /* 窄屏兜底：SCALE 下限 0.25 仍放不下（视口 < 0.25×2850+侧栏 ≈ 1062px）时对球桌整体 transform
+   * 二次缩放（原 <660 逻辑泛化为「实测放不下才缩」）；toLogic 按 rect 实宽派生，二次缩放同样兼容 */
   function fitPoolScale() {
     const wrap = $('pool-wrap');
     const scaleEl = $('pool-scale');
     if (!wrap || !scaleEl) return;
-    if (window.innerWidth < 660) {
-      const s = Math.min(1, (window.innerWidth - 14) / (P.TABLE_W * SCALE));
+    const w = P.TABLE_W * SCALE, h = P.TABLE_H * SCALE;
+    const avail = window.innerWidth - sidebarReserve();
+    if (avail < w) {
+      const s = avail / w;
       scaleEl.style.transform = 'scale(' + s + ')';
       scaleEl.style.transformOrigin = 'top left';
-      wrap.style.width = Math.round(P.TABLE_W * SCALE * s) + 'px';
-      wrap.style.height = Math.round(P.TABLE_H * SCALE * s) + 'px';
+      wrap.style.width = Math.round(w * s) + 'px';
+      wrap.style.height = Math.round(h * s) + 'px';
     } else {
       scaleEl.style.transform = '';
       wrap.style.width = '';
@@ -95,7 +106,17 @@
     const dir = { x: Math.cos(G.angle), y: Math.sin(G.angle) };
     /* 找母球射线最近碰撞球（几何：线-圆求交，跳过 potted） */
     const hit = raycastCue(cue, dir);
-    if (!hit) return;
+    if (!hit) {
+      /* P-2：空当无目标球也画 200mm 方向短虚线，瞄准方向始终有反馈（评审 Minor 5 / Task 14 P-2） */
+      ctx.setLineDash([12, 10]);
+      ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cue.x, cue.y);
+      ctx.lineTo(cue.x + dir.x * 200, cue.y + dir.y * 200);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
     /* 母球行进虚线 */
     ctx.setLineDash([12, 10]);
     ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 3;
@@ -155,7 +176,7 @@
     if (G) {
       if (G.aiTimer) clearTimeout(G.aiTimer);
       cv.removeEventListener('mousemove', dragCue);
-      cv.removeEventListener('mousedown', dropCue);
+      cv.removeEventListener('mouseup', dropCue);
     }
     showScene('scene-pool');
     $('game-switch').value = 'pool';
@@ -195,7 +216,7 @@
     if (G && G.aiTimer) clearTimeout(G.aiTimer);   // 作废在算 AI（同象棋 thinkToken 思路）
     /* 自由球拖摆监听可能未走到 dropCue 成功路径（中途离开）：显式摘除防换局重复绑定 */
     cv.removeEventListener('mousemove', dragCue);
-    cv.removeEventListener('mousedown', dropCue);
+    cv.removeEventListener('mouseup', dropCue);
     G = null;                      // 重置状态
     showScene('scene-lobby');
   }
@@ -383,17 +404,18 @@
     G.rs.ballInHand = false;   // Task 12 契约：自由球由执行方在摆放完成后重置
   }
 
-  /* ---------- 玩家自由球：拖动母球到合法位置 ---------- */
+  /* ---------- 玩家自由球：按住拖动母球、松开落位（P-4：dropCue 由 mousedown 改 mouseup，与文案一致） ---------- */
   function startBallInHand(who) {
     if (who === 'ai') { aiTurn(); return; }
     G.phase = 'ball-in-hand';
     G.state.cue.potted = false;
     $('pool-status').textContent = '⚠ 对方犯规，你获自由球：拖动母球到任意合法位置后击球';
     cv.addEventListener('mousemove', dragCue);
-    cv.addEventListener('mousedown', dropCue);
+    cv.addEventListener('mouseup', dropCue);
   }
   function dragCue(e) {
     if (G.phase !== 'ball-in-hand') return;
+    if (!(e.buttons & 1)) return;   // 按住左键才跟随（悬停不拖动，防误移动）
     const m = toLogic(e);
     G.state.cue.x = Math.max(P.BALL_R, Math.min(P.TABLE_W - P.BALL_R, m.x));
     G.state.cue.y = Math.max(P.BALL_R, Math.min(P.TABLE_H - P.BALL_R, m.y));
@@ -406,7 +428,7 @@
     if (overlap) { $('pool-status').textContent = '⚠ 不能压在球上，换个位置'; return; }
     G.rs.ballInHand = false;   // 修复：玩家自由球执行完成按 pool-rules 契约由执行方重置（漏掉则 AI 回合误判自由球白得摆位）
     cv.removeEventListener('mousemove', dragCue);
-    cv.removeEventListener('mousedown', dropCue);
+    cv.removeEventListener('mouseup', dropCue);
     G.phase = 'aim';
     $('pool-status').textContent = '自由球就位，瞄准击球';
   }

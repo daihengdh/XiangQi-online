@@ -880,3 +880,10 @@ body {
 #pool-spin-popup { position: absolute; z-index: 10; background: #2c2419; border: 1px solid #6b543a; border-radius: 10px; padding: 10px; text-align: center; }
 #pool-spin-popup .spin-tip { font-size: 12px; color: #c9b98f; margin-top: 6px; }
 #pool-cue-panel { position: relative; }
+
+/* ---------- 桌球窄屏适配（P-1：≤900px 侧栏换行到球桌下方，与 scene-game 一致；
+ * 球桌宽度由 pool-ui.js fitCanvas 动态 SCALE + fitPoolScale transform 兜底负责） ---------- */
+@media (max-width: 900px) {
+  #scene-pool { flex-direction: column; align-items: center; }
+  #pool-side { width: 100%; max-width: 620px; box-sizing: border-box; }
+}
