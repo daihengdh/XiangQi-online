@@ -183,6 +183,7 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
    * Task 4 裁决改读 hitFrame（firstHit 事件发生后 push 的首个快照帧），原断言文字保留在此作改法依据 */
   const hf = r.hitFrame;
   assert(hf && hf.cue.vx < hf.balls.find(b => b.id === 1).vx, '低杆回缩趋势：碰后母球速度小于目标球');
+  assert(hf.cue.vx < 0, '低杆回缩：碰后母球速度反向');   // 判别力：无旋对照 hitFrame 母球 vx=+52.9 会挂
 }
 {
   /* 高杆：同局面 spinY=+0.8，母球碰后仍向 +x（跟进） */
@@ -206,6 +207,25 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(r.events.railContact === true, '碰库 railContact=true');
   assert(Array.isArray(r.events.potted) && r.events.potted.length === 0, 'potted 为数组');
   assert(r.frames.length > 10, 'frames 有插值帧');
+}
+
+/* ---------- 8. 塞：spinX 库边出射角偏折（对照） ---------- */
+{
+  /* spec 4.5 左右塞：同杆同力仅 spinX 不同（0 vs +0.8），右库反弹后出射方向角应显著不同。
+   * 理论偏折 = spinX·0.5rad（无衰减 22.9°）；simulate 内 spin 随 ~1.55s 飞行衰减（0.6^1.55≈0.45）
+   * 后约 10°，5° 阈值留余量。角差用 atan2 卷绕到 (-π,π]，防 ±π 环绕误判 */
+  const run = spinX => {
+    const state = P.rackBalls();
+    state.balls = [];                                  // 只有母球，打向右库（同第 7 段场景）
+    state.cue.x = 800; state.cue.y = P.TABLE_H / 2;
+    const r = P.simulate(state, { angle: 0, power: 0.4, spinX, spinY: 0 });
+    const f = r.frames.find(f => f.cue.vx < 0);        // 右库反弹后首个母球速度帧
+    return { r, ang: Math.atan2(f.cue.vy, f.cue.vx) };
+  };
+  const a0 = run(0), a8 = run(0.8);
+  assert(a0.r.events.railContact && a8.r.events.railContact, '两杆均判碰库（对照前提）');
+  const diff = Math.atan2(Math.sin(a8.ang - a0.ang), Math.cos(a8.ang - a0.ang));
+  assert(Math.abs(diff) > 5 * Math.PI / 180, '塞使库边出射角显著偏折');
 }
 
 console.log(`\npool-phys: ${passed} passed, ${failed} failed`);
