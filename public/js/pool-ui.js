@@ -3,20 +3,167 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
+  const P = window.PoolPhys;
 
   function showScene(name) {
     document.querySelectorAll('.scene').forEach(s => s.classList.remove('active'));
     $(name).classList.add('active');
   }
 
+  let G = null;   // 全局球局状态：{ state, rs, level, first, phase: 'aim'|'pull'|'rolling'|'over', angle, mouse }
+
+  /* 逻辑 mm → canvas px：球桌画布固定 1420×890（0.5 缩放），HiDPI 放大 */
+  const SCALE = 0.5;
+  function fitCanvas() {
+    const cv = $('pool-board');
+    const dpr = window.devicePixelRatio || 1;
+    const w = P.TABLE_W * SCALE, h = P.TABLE_H * SCALE;
+    cv.width = w * dpr; cv.height = h * dpr;
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    cv.getContext('2d').setTransform(dpr * SCALE, 0, 0, dpr * SCALE, 0, 0);
+  }
+
+  /* 手机/窄屏：球桌整体缩放（照 app.js fitBoard 写法；toLogic 用实时 rect，天然兼容缩放） */
+  function fitPoolScale() {
+    const wrap = $('pool-wrap');
+    const scaleEl = $('pool-scale');
+    if (!wrap || !scaleEl) return;
+    if (window.innerWidth < 660) {
+      const s = Math.min(1, (window.innerWidth - 14) / (P.TABLE_W * SCALE));
+      scaleEl.style.transform = 'scale(' + s + ')';
+      scaleEl.style.transformOrigin = 'top left';
+      wrap.style.width = Math.round(P.TABLE_W * SCALE * s) + 'px';
+      wrap.style.height = Math.round(P.TABLE_H * SCALE * s) + 'px';
+    } else {
+      scaleEl.style.transform = '';
+      wrap.style.width = '';
+      wrap.style.height = '';
+    }
+  }
+
+  /* 鼠标位置 → 逻辑 mm 坐标 */
+  function toLogic(e) {
+    const r = $('pool-board').getBoundingClientRect();
+    return { x: (e.clientX - r.left) / SCALE, y: (e.clientY - r.top) / SCALE };
+  }
+
+  /* 渲染：台面、库边、袋口、球、球杆、辅助线 */
+  function render() {
+    if (!G) return;   // leave 置空后可能残留的一帧：直接跳过
+    const ctx = $('pool-board').getContext('2d');
+    /* 台面与库边 */
+    ctx.clearRect(0, 0, P.TABLE_W, P.TABLE_H);
+    ctx.fillStyle = '#0b5e2a';
+    ctx.fillRect(0, 0, P.TABLE_W, P.TABLE_H);
+    ctx.strokeStyle = '#5a3a1e'; ctx.lineWidth = 40;
+    ctx.strokeRect(0, 0, P.TABLE_W, P.TABLE_H);           // 木框
+    /* 袋口 */
+    for (const p of P.POCKETS) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7);
+      ctx.fillStyle = '#111'; ctx.fill();
+    }
+    /* 球 */
+    const balls = [ { id: 0, ...G.state.cue }, ...G.state.balls ].filter(b => !b.potted);
+    for (const b of balls) {
+      ctx.beginPath(); ctx.arc(b.x, b.y, P.BALL_R, 0, 7);
+      ctx.fillStyle = ballColor(b.id);
+      ctx.fill();
+      if (b.id >= 9 && b.id <= 15) {                      // 花色画白条
+        ctx.save(); ctx.beginPath(); ctx.arc(b.x, b.y, P.BALL_R, 0, 7); ctx.clip();
+        ctx.fillStyle = '#fff'; ctx.fillRect(b.x - P.BALL_R, b.y - P.BALL_R * 0.45, P.BALL_R * 2, P.BALL_R * 0.9);
+        ctx.restore();
+      }
+      if (b.id === 8) { /* 黑 8 画 8 字省略：实心黑+白圈数字 */ }
+      /* 球号 */
+      ctx.fillStyle = '#222'; ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
+      if (b.id !== 0) ctx.fillText(String(b.id), b.x, b.y + 6);
+    }
+    /* 瞄准辅助线（phase==='aim' 或 'pull' 且轮到玩家） */
+    if ((G.phase === 'aim' || G.phase === 'pull') && G.rs.turn === 'player' && !G.state.cue.potted) {
+      drawAimGuide(ctx);
+    }
+  }
+
+  function drawAimGuide(ctx) {
+    const cue = G.state.cue;
+    const dir = { x: Math.cos(G.angle), y: Math.sin(G.angle) };
+    /* 找母球射线最近碰撞球（几何：线-圆求交，跳过 potted） */
+    const hit = raycastCue(cue, dir);
+    if (!hit) return;
+    /* 母球行进虚线 */
+    ctx.setLineDash([12, 10]);
+    ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(hit.ghost.x, hit.ghost.y); ctx.stroke();
+    ctx.setLineDash([]);
+    /* 幽灵球轮廓 */
+    ctx.beginPath(); ctx.arc(hit.ghost.x, hit.ghost.y, P.BALL_R, 0, 7);
+    ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.stroke();
+    /* 目标球方向线：幽灵球心→目标球心延长 */
+    const t = hit.ball;
+    const dx = t.x - hit.ghost.x, dy = t.y - hit.ghost.y;
+    const d = Math.hypot(dx, dy) || 1;
+    ctx.strokeStyle = 'rgba(255,230,120,.9)';
+    ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(t.x + dx / d * 300, t.y + dy / d * 300); ctx.stroke();
+    /* 母球偏转线（切向 + 击球点影响）：高杆前伸、低杆后缩、塞侧偏 */
+    const tangent = { x: -dy / d, y: dx / d };
+    const dot = dir.x * tangent.x + dir.y * tangent.y;
+    const spin = G.spin || { x: 0, y: 0 };
+    const off = { x: tangent.x * dot * 200 + dir.x * spin.y * 220, y: tangent.y * dot * 200 + dir.y * spin.y * 220 };
+    ctx.strokeStyle = 'rgba(160,220,255,.9)';
+    ctx.beginPath(); ctx.moveTo(hit.ghost.x, hit.ghost.y);
+    ctx.lineTo(hit.ghost.x + off.x, hit.ghost.y + off.y); ctx.stroke();
+  }
+
+  /* 射线求交：母球中心沿 dir 的最近目标球（碰撞时母球心位于 ghost=目标心-dir*2R 处） */
+  function raycastCue(cue, dir) {
+    let best = null;
+    for (const b of G.state.balls) {
+      if (b.potted) continue;
+      const ex = b.x - cue.x, ey = b.y - cue.y;
+      const proj = ex * dir.x + ey * dir.y;
+      if (proj <= 0) continue;
+      const perp = Math.abs(ex * dir.y - ey * dir.x);
+      if (perp > P.BALL_R * 2) continue;
+      const gx = cue.x + dir.x * (proj - Math.sqrt(Math.max(0, (P.BALL_R*2)**2 - perp*perp)));
+      const gy = cue.y + dir.y * (proj - Math.sqrt(Math.max(0, (P.BALL_R*2)**2 - perp*perp)));
+      if (!best || proj < best.proj) best = { ball: b, proj, ghost: { x: gx, y: gy } };
+    }
+    return best;
+  }
+
+  function ballColor(id) {
+    if (id === 0) return '#f8f6f0';
+    if (id === 8) return '#1a1a1a';
+    const solids = ['#d43b2e','#d4823c','#c9a227','#2e7d43','#1f5c99','#3b2e83','#7c2e5e'];
+    if (id <= 7) return solids[id - 1];
+    return solids[id - 9];   // 花色同色系，白条区分
+  }
+
   function enter(firstPlayer, level) {
     showScene('scene-pool');
     $('game-switch').value = 'pool';
-    // Task 9+ 填充：初始化球局、渲染循环、事件绑定
+    G = {
+      state: P.rackBalls(),
+      rs: PoolRules.newGame(firstPlayer),
+      level: level,
+      first: firstPlayer,
+      phase: 'aim',
+      angle: 0,
+      power: 0,
+      spin: { x: 0, y: 0 },
+      mouse: null,
+      onShotDone: null,   // Task 12 接规则流转
+      lastSim: null,
+    };
+    fitCanvas();
+    fitPoolScale();
+    cancelAnimationFrame(rafId);   // 防重复进入叠加渲染循环
+    loop();
   }
 
   function leave() {
-    // Task 12 填充：停渲染循环、重置状态
+    cancelAnimationFrame(rafId);   // 停渲染循环
+    G = null;                      // 重置状态（Task 12 补充弹窗/按钮状态清理）
     showScene('scene-lobby');
   }
 
@@ -31,6 +178,23 @@
     const first = sel === 'random' ? (Math.random() < .5 ? 'player' : 'ai') : sel;
     enter(first, +$('pool-level').value);
   };
+
+  /* ---------- 鼠标瞄准（玩家回合才生效） ---------- */
+  const cv = $('pool-board');
+  cv.addEventListener('mousemove', e => {
+    if (!G || G.phase !== 'aim' || G.rs.turn !== 'player') return;
+    const m = toLogic(e);
+    G.angle = Math.atan2(m.y - G.state.cue.y, m.x - G.state.cue.x);
+  });
+
+  /* ---------- 渲染循环 ---------- */
+  let rafId = 0;
+  function loop() { render(); rafId = requestAnimationFrame(loop); }
+
+  /* ---------- 响应式：窗口缩放重算画布分辨率与窄屏整体缩放 ---------- */
+  function onResize() { fitCanvas(); fitPoolScale(); }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
 
   window.PoolUI = { enter, leave };
 })();
