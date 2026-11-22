@@ -4,13 +4,15 @@
 
   const $ = id => document.getElementById(id);
   const P = window.PoolPhys;
+  const PR = window.PoolRules;   // Task 12 回合流转
+  const PA = window.PoolAi;      // Task 12 AI 出杆
 
   function showScene(name) {
     document.querySelectorAll('.scene').forEach(s => s.classList.remove('active'));
     $(name).classList.add('active');
   }
 
-  let G = null;   // 全局球局状态：{ state, rs, level, first, phase: 'aim'|'pull'|'rolling'|'over', angle, mouse }
+  let G = null;   // 全局球局状态：{ state, rs, level, first, phase: 'aim'|'pull'|'rolling'|'ai-thinking'|'ball-in-hand'|'over', angle, power, spin, mouse }
 
   /* 逻辑 mm → canvas px：球桌画布固定 1420×890（0.5 缩放），HiDPI 放大 */
   const SCALE = 0.5;
@@ -156,23 +158,37 @@
       rs: PoolRules.newGame(firstPlayer),
       level: level,
       first: firstPlayer,
-      phase: 'aim',
+      phase: 'aim',   // aim → pull → rolling → ai-thinking / ball-in-hand → over
       angle: 0,
       power: 0,
       spin: { x: 0, y: 0 },
       mouse: null,
-      onShotDone: null,   // Task 12 接规则流转
+      onShotDone: null,   // 接规则流转（下方赋值 onShotDone）
+      onGameOver: null,   // 预留结算钩子（Task 13 战绩走 showGameOver 内联上报）
+      aiTimer: null,      // AI 思考 setTimeout 句柄（leave 时清除，防换局后旧回调开火）
       lastSim: null,
     };
+    G.onShotDone = onShotDone;
     fitCanvas();
     fitPoolScale();
     cancelAnimationFrame(rafId);   // 防重复进入叠加渲染循环
+    /* 复位上一局残留 UI：力度条、击球点按钮/弹层（弹层重绘使红点回中） */
+    updatePowerBar(0);
+    $('pool-spin-btn').textContent = '🎯 击球点：居中';
+    $('pool-spin-popup').style.display = 'none';
+    drawSpinDisc();
+    $('pool-status').textContent = firstPlayer === 'player' ? '你先开球，瞄准后拉杆击球' : 'AI 先开球';
     loop();
+    if (G.rs.turn === 'ai') aiTurn();   // AI 先手：直接进入 AI 回合
   }
 
   function leave() {
     cancelAnimationFrame(rafId);   // 停渲染循环
-    G = null;                      // 重置状态（Task 12 补充弹窗/按钮状态清理）
+    if (G && G.aiTimer) clearTimeout(G.aiTimer);   // 作废在算 AI（同象棋 thinkToken 思路）
+    /* 自由球拖摆监听可能未走到 dropCue 成功路径（中途离开）：显式摘除防换局重复绑定 */
+    cv.removeEventListener('mousemove', dragCue);
+    cv.removeEventListener('mousedown', dropCue);
+    G = null;                      // 重置状态
     showScene('scene-lobby');
   }
 
@@ -187,6 +203,16 @@
     const first = sel === 'random' ? (Math.random() < .5 ? 'player' : 'ai') : sel;
     enter(first, +$('pool-level').value);
   };
+
+  /* 对局中切难度（照象棋 ai-levels 交互；app.js 全局绑定已 scope 到 #ai-level-panel，桌球侧自管） */
+  document.querySelectorAll('#pool-level-panel .ai-levels button[data-lv]').forEach(btn => {
+    btn.onclick = () => {
+      if (!G) return;   // 未在局中点击无效果
+      G.level = +btn.dataset.lv;
+      document.querySelectorAll('#pool-level-panel .ai-levels button[data-lv]').forEach(b => b.classList.toggle('sel', b === btn));
+      SFX.S.click();
+    };
+  });
 
   /* ---------- 鼠标瞄准（玩家回合才生效） ---------- */
   const cv = $('pool-board');
@@ -267,6 +293,88 @@
     }
   }
 
+  /* ---------- 回合流转（Task 12）：击球动画播完 → 规则引擎判定 → 连击/换人/自由球/结算 ---------- */
+  function onShotDone(events, who) {
+    const o = PR.consume(G.rs, events);
+    G.rs = o.rs;
+    renderStatus(o);
+    if (o.outcome.gameOver) { G.phase = 'over'; showGameOver(o.rs.winner); return; }
+    if (o.outcome.ballInHand) { startBallInHand(o.rs.turn); return; }
+    if (o.rs.turn === 'ai') { aiTurn(); return; }
+    G.phase = 'aim';   // 轮到玩家：回到瞄准态（fireShot 回调已复位力度条）
+  }
+
+  /* ---------- AI 回合：思考 800ms →（自由球先摆位）→ 选杆 → 出杆 ---------- */
+  function aiTurn() {
+    G.phase = 'ai-thinking';
+    $('pool-status').textContent = 'AI 思考中…';
+    if (G.aiTimer) clearTimeout(G.aiTimer);
+    G.aiTimer = setTimeout(() => {
+      if (!G || G.phase !== 'ai-thinking') return;   // 离开对局/换局后旧回调作废
+      if (G.rs.ballInHand) placeCueBest();           // 裁决1：先摆位再选杆（选杆读到的母球位才是出杆位）
+      const shot = PA.chooseShot(G.state, G.rs, 'ai', G.level);
+      fireShot(shot, 'ai');
+    }, 800);
+  }
+
+  /* AI 自由球：把母球摆到距最近己方球 600mm 的可达点（简化：己方球后方，朝台心方向退 500mm） */
+  function placeCueBest() {
+    const balls = G.state.balls.filter(b => !b.potted);
+    const g = G.rs.groups.ai;
+    const mine = g ? balls.filter(b => (b.id <= 7 ? 'solid' : 'stripe') === g) : balls.filter(b => b.id !== 8);
+    const t = (mine.length ? mine : balls)[0];   // 已清组（只剩黑八可打）等空组兜底：随便贴一台面余球
+    const dx = P.TABLE_W / 2 - t.x, dy = P.TABLE_H / 2 - t.y;
+    const d = Math.hypot(dx, dy) || 1;
+    G.state.cue.x = t.x - dx / d * 500;
+    G.state.cue.y = t.y - dy / d * 500;
+    G.state.cue.potted = false;
+    G.rs.ballInHand = false;   // Task 12 契约：自由球由执行方在摆放完成后重置
+  }
+
+  /* ---------- 玩家自由球：拖动母球到合法位置 ---------- */
+  function startBallInHand(who) {
+    if (who === 'ai') { aiTurn(); return; }
+    G.phase = 'ball-in-hand';
+    G.state.cue.potted = false;
+    $('pool-status').textContent = '⚠ 对方犯规，你获自由球：拖动母球到任意合法位置后击球';
+    cv.addEventListener('mousemove', dragCue);
+    cv.addEventListener('mousedown', dropCue);
+  }
+  function dragCue(e) {
+    if (G.phase !== 'ball-in-hand') return;
+    const m = toLogic(e);
+    G.state.cue.x = Math.max(P.BALL_R, Math.min(P.TABLE_W - P.BALL_R, m.x));
+    G.state.cue.y = Math.max(P.BALL_R, Math.min(P.TABLE_H - P.BALL_R, m.y));
+  }
+  function dropCue(e) {
+    if (G.phase !== 'ball-in-hand') return;
+    /* 与其他球重叠则不放行（提示） */
+    const overlap = G.state.balls.some(b => !b.potted &&
+      Math.hypot(b.x - G.state.cue.x, b.y - G.state.cue.y) < P.BALL_R * 2.05);
+    if (overlap) { $('pool-status').textContent = '⚠ 不能压在球上，换个位置'; return; }
+    cv.removeEventListener('mousemove', dragCue);
+    cv.removeEventListener('mousedown', dropCue);
+    G.phase = 'aim';
+    $('pool-status').textContent = '自由球就位，瞄准击球';
+  }
+
+  /* 状态条：分组剩余球数 + 规则引擎消息（剩余数按 pottedBy 记账，PoolRules 已维护） */
+  function renderStatus(o) {
+    const rs = o.rs;
+    let msg = rs.message || '';
+    const g = rs.groups.player;
+    if (g && rs.turn === 'player') {
+      const left = 7 - rs.pottedBy.player.filter(id => (id <= 7 ? 'solid' : 'stripe') === g).length;
+      msg = `你的${g === 'solid' ? '全色' : '花色'}组还剩 ${left} 颗 · ` + msg;
+    }
+    $('pool-status').textContent = msg;
+  }
+
+  function showGameOver(winner) {
+    $('pool-status').textContent = winner === 'player' ? '🏆 你赢了！' : '💀 AI 获胜';
+    G.onGameOver && G.onGameOver(winner);   // Task 13 接战绩
+  }
+
   /* ---------- 击球点选择器（G.spin 在 enter 初始化对象中建 { x: 0, y: 0 }） ---------- */
   $('pool-spin-btn').addEventListener('click', () => {
     const pop = $('pool-spin-popup');
@@ -325,5 +433,5 @@
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', onResize);
 
-  window.PoolUI = { enter, leave };
+  window.PoolUI = { enter, leave, _g: () => G };   // _g：测试钩子（headless 冒烟读取 G / 直调 G.onShotDone）
 })();

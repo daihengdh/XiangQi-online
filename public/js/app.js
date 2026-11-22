@@ -1513,11 +1513,11 @@
       showScene('game');
       resetGame();
     };
-    // 对局中切难度
-    document.querySelectorAll('.ai-levels button[data-lv]').forEach(btn => {
+    // 对局中切难度（scope 到 #ai-level-panel：.ai-levels 类名被桌球 #pool-level-panel 复用，全局选择器会误捕桌球档位按钮）
+    document.querySelectorAll('#ai-level-panel .ai-levels button[data-lv]').forEach(btn => {
       btn.onclick = () => {
         G.aiLevel = +btn.dataset.lv;
-        document.querySelectorAll('.ai-levels button[data-lv]').forEach(b => b.classList.toggle('sel', b === btn));
+        document.querySelectorAll('#ai-level-panel .ai-levels button[data-lv]').forEach(b => b.classList.toggle('sel', b === btn));
         $('ai-desc').textContent = LEVEL_DESC[G.aiLevel];
         updatePlayerInfo();
         SFX.S.click();
@@ -2280,8 +2280,15 @@
            document.getElementById('scene-pool').classList.contains('active');
   }
   function leaveCurrentGame() {
-    if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) PoolUI.leave();
-    else { abandonChessGame(); showScene('lobby'); }   // 象棋在局：走与 btn-back 相同的拆除序列
+    if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) {
+      PoolUI.leave();   // 桌球在局：PoolUI.leave 内含渲染循环/AI 计时器/自由球监听清理
+    } else {
+      if (G.mode === 'pvp' && G.net && G.net.connected) { G.net.leave(); G.netRoom = null; }   // pvp 在线：拆连接（对齐 btn-back）
+      abandonChessGame();   // 象棋在局：走与 btn-back 相同的拆除序列
+      showScene('lobby');
+    }
+    updateLobbyNet();     // 回大厅刷新连接状态（对齐 btn-back）
+    renderStatsPanel();   // 回大厅刷新战绩（对齐 btn-back）
   }
 
   let soundOn = true;   // 音效开关状态（audio.js 未暴露查询，用本地变量记录；原文本匹配法永远判 false 导致切不了静音）
