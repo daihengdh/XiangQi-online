@@ -88,7 +88,7 @@
     if (A < 1e-12) return Infinity;
     const B = 2 * (dx * rvx + dy * rvy);
     const C = dx * dx + dy * dy - r * r;
-    if (C < 0) return 0;                            // 已重叠，立即处理
+    if (C < 0) return B < 0 ? 0 : Infinity;         // 已重叠：接近中(B=2|d|·vn<0)立即处理，分离中忽略——接触距浮点舍入出的 C<0 不许空转
     const disc = B * B - 4 * A * C;
     if (disc < 0 || B >= 0) return Infinity;        // 不相交或正在分离
     const t = (-B - Math.sqrt(disc)) / (2 * A);

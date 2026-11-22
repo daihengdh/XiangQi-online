@@ -78,5 +78,53 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(d >= P.BALL_R * 2 - 0.01, `高速对冲不穿透（间距 ${d.toFixed(2)} ≥ ${P.BALL_R * 2}）`);
 }
 
+/* ---------- 4. 回归：撞静止球（评审 Finding 2） ---------- */
+{
+  /* 母球满力撞前方静止球：静止球获得速度、不穿透 */
+  const s = P.rackBalls();
+  s.cue.x = 1000; s.cue.y = 800; s.cue.vx = P.V_MAX; s.cue.vy = 0; s.cue.sleeping = false;
+  s.balls = [{ id: 1, x: 1200, y: 800, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 }];
+  for (let i = 0; i < 10; i++) P.step(s, P.DT);
+  const cue = s.cue, one = s.balls[0];
+  const d = Math.hypot(cue.x - one.x, cue.y - one.y);
+  assert(one.vx > 0, `满力撞静止球后静止球获得速度（${one.vx.toFixed(0)} mm/s）`);
+  assert(d >= P.BALL_R * 2 - 0.01, `撞静止球不穿透（间距 ${d.toFixed(2)} ≥ ${P.BALL_R * 2}）`);
+}
+{
+  /* 反向：静止母球 + 滚入目标球——「静止外层 a + 运动内层 b」配对，
+   * 旧的「只跳过外层静止球」扫掠逻辑会整对漏检（目标球直接穿过母球），此用例做判别 */
+  const s = P.rackBalls();
+  s.cue.x = 1000; s.cue.y = 800; s.cue.vx = 0; s.cue.vy = 0; s.cue.sleeping = true;
+  s.balls = [{ id: 1, x: 1600, y: 800, vx: -P.V_MAX, vy: 0, sleeping: false, spinX: 0, spinY: 0 }];
+  for (let i = 0; i < 20; i++) P.step(s, P.DT);
+  const cue = s.cue, one = s.balls[0];
+  const d = Math.hypot(cue.x - one.x, cue.y - one.y);
+  assert(cue.vx !== 0, `滚入球撞静止母球后母球获得速度（${cue.vx.toFixed(0)} mm/s）`);
+  assert(d >= P.BALL_R * 2 - 0.01, `滚入球撞母球不穿透（间距 ${d.toFixed(2)} ≥ ${P.BALL_R * 2}）`);
+}
+
+/* ---------- 5. 回归：斜碰后接触对 C<0 空转漏检（评审 Finding 1） ---------- */
+{
+  /* 斜碰解析后两球恰处接触距离，浮点舍入可使 C≈-1e-11 < 0；旧 sweep 对「分离中的重叠对」
+   * 无条件返回 t=0 → resolvePair 拒绝 → 子步空转烧尽 8 次预算 → 兜底无检查推进，
+   * 同一步内球1→球2 的连环碰撞被漏掉并穿透。坐标为搜索得到的确定性触发配置。 */
+  const s = P.rackBalls();
+  s.cue = { id: 0, x: 1000, y: 800, vx: 3051.53206678281, vy: -440.8387882016103, sleeping: false, spinX: 0, spinY: 0 };
+  s.balls = [
+    { id: 1, x: 1410.0370601971103, y: 766.046442472292, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 },
+    { id: 2, x: 1472.0870951772313, y: 785.9038254561037, vx: 0, vy: 0, sleeping: true, spinX: 0, spinY: 0 },
+  ];
+  let minCueB1 = Infinity, minB1B2 = Infinity, b2Moved = false;
+  for (let i = 0; i < 40; i++) {
+    P.step(s, P.DT);
+    minCueB1 = Math.min(minCueB1, Math.hypot(s.cue.x - s.balls[0].x, s.cue.y - s.balls[0].y));
+    minB1B2 = Math.min(minB1B2, Math.hypot(s.balls[0].x - s.balls[1].x, s.balls[0].y - s.balls[1].y));
+    if (s.balls[1].vx !== 0 || s.balls[1].vy !== 0) b2Moved = true;
+  }
+  assert(minCueB1 >= P.BALL_R * 2 - 0.01, `斜碰连环：母球-球1 不穿透（最小间距 ${minCueB1.toFixed(2)}）`);
+  assert(minB1B2 >= P.BALL_R * 2 - 0.01, `斜碰连环：球1-球2 不穿透（最小间距 ${minB1B2.toFixed(2)}）`);
+  assert(b2Moved, '斜碰连环：球2 被连锁撞上并获得速度');
+}
+
 console.log(`\npool-phys: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
