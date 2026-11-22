@@ -859,3 +859,21 @@ body {
 .room-item button:hover { filter: brightness(1.15); }
 .room-empty { text-align: center; color: #a08a5e; padding: 14px 0; font-size: 13px; }
 #btn-ready:disabled { opacity: .55; cursor: default; }
+
+/* ---------- 游戏切换下拉框 ---------- */
+.game-switch {
+  background: rgba(0,0,0,.25); color: #f4e2bc;
+  border: 1px solid #6b543a; border-radius: 8px;
+  padding: 6px 10px; font-size: 14px; cursor: pointer;
+}
+
+/* ---------- 桌球对局页 ---------- */
+/* 显隐沿用 .scene/.active（#scene-pool 若直接写 display:flex，id 特异度会压过 .scene 的 display:none，
+ * 未激活时也常显——布局参数放基规则、display 只在 .active 给出） */
+#scene-pool { gap: 14px; padding: 14px; align-items: flex-start; }
+#scene-pool.active { display: flex; }
+#pool-board { background: #0b5e2a; border-radius: 12px; display: block; }
+.power-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.power-bar { flex: 1; height: 14px; background: rgba(0,0,0,.3); border-radius: 7px; overflow: hidden; }
+#pool-power-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#7ec850,#e8b93c,#d43b2e); }
+.pool-status { padding: 10px; border-radius: 10px; background: rgba(0,0,0,.2); color: #f4e2bc; font-size: 14px; text-align: center; min-height: 20px; }

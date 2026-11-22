@@ -2244,6 +2244,39 @@
     renderStatsPanel();   // 回大厅刷新战绩
   };
 
+  /* ---------- 游戏切换下拉框 ---------- */
+  const gameSwitch = document.getElementById('game-switch');
+  gameSwitch.addEventListener('change', () => {
+    const want = gameSwitch.value;
+    if (want === currentSceneGame()) return;
+    if (isInGame()) {
+      if (!confirm('当前对局将丢失，确定切换？')) { gameSwitch.value = currentSceneGame(); return; }
+      leaveCurrentGame();
+    }
+    if (want === 'pool') {
+      document.getElementById('menu-cards-chess').style.display = 'none';
+      document.getElementById('menu-cards-pool').style.display = '';
+      document.getElementById('mode-tag').textContent = '桌球';
+    } else {
+      document.getElementById('menu-cards-chess').style.display = '';
+      document.getElementById('menu-cards-pool').style.display = 'none';
+      document.getElementById('mode-tag').textContent = '大厅';
+    }
+  });
+
+  function currentSceneGame() {
+    if (document.getElementById('scene-pool').classList.contains('active')) return 'pool';
+    return 'chess';
+  }
+  function isInGame() {
+    return document.getElementById('scene-game').classList.contains('active') ||
+           document.getElementById('scene-pool').classList.contains('active');
+  }
+  function leaveCurrentGame() {
+    if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) PoolUI.leave();
+    else showScene('lobby');   // 复用 app.js 现有 showScene
+  }
+
   let soundOn = true;   // 音效开关状态（audio.js 未暴露查询，用本地变量记录；原文本匹配法永远判 false 导致切不了静音）
   $('btn-sound').onclick = () => {
     soundOn = !soundOn;

@@ -13,6 +13,10 @@
   <!-- 顶栏 -->
   <div class="topbar">
     <div class="logo">象棋<span class="red">对战</span></div>
+    <select id="game-switch" class="game-switch" title="选择游戏">
+      <option value="chess" selected>♛ 象棋对战</option>
+      <option value="pool">🎱 桌球对战</option>
+    </select>
     <div class="mode-tag" id="mode-tag">大厅</div>
     <div class="spacer"></div>
     <button id="btn-sound" title="音效开关">🔊 音效</button>
@@ -25,7 +29,7 @@
       <div class="lobby-title">象 棋 对 战</div>
       <div class="lobby-sub">人机对战 · 局域网联机 · 残局闯关 · 线下辅助 · 五档棋力</div>
     </div>
-    <div class="menu-cards">
+    <div class="menu-cards" id="menu-cards-chess">
       <div class="menu-card" id="card-pve">
         <div class="icon">🤖</div>
         <div class="t">人机对战</div>
@@ -50,6 +54,14 @@
         <div class="icon">📸</div>
         <div class="t">识图支招</div>
         <div class="d">JJ象棋等外部对局截图<br>识别盘面自动摆棋<br>皮卡鱼教你最优一步</div>
+      </div>
+    </div>
+
+    <div class="menu-cards" id="menu-cards-pool" style="display:none">
+      <div class="menu-card" id="card-pool-pve">
+        <div class="icon">🎱</div>
+        <div class="t">桌球人机对战</div>
+        <div class="d">中式黑八规则<br>瞄准辅助线 / 拉杆力度 / 击球点<br>五档棋力任选</div>
       </div>
     </div>
 
@@ -216,6 +228,52 @@
     </div>
   </div>
 
+  <!-- 桌球对局页 -->
+  <div class="scene" id="scene-pool">
+    <div id="pool-wrap">
+      <div id="pool-scale">
+        <canvas id="pool-board"></canvas>
+      </div>
+    </div>
+    <div class="side" id="pool-side">
+      <div class="panel player-card" id="pool-opp-card">
+        <div class="avatar">🎱</div>
+        <div class="info">
+          <div class="name" id="pool-opp-name">桌球 AI</div>
+          <div class="sub" id="pool-opp-sub"></div>
+        </div>
+      </div>
+      <div class="panel" id="pool-level-panel">
+        <h3>棋力选择</h3>
+        <div class="ai-levels">
+          <div class="lv2row">
+            <button data-lv="1">入门</button>
+            <button data-lv="3" class="sel">中级</button>
+            <button data-lv="5">大师</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel" id="pool-cue-panel">
+        <div class="panel-title">球杆</div>
+        <div id="pool-spin-btn-row">
+          <button id="pool-spin-btn">🎯 击球点：居中</button>
+        </div>
+        <div class="power-row">
+          <span>力度</span>
+          <div class="power-bar"><div id="pool-power-fill"></div></div>
+          <span id="pool-power-num">0%</span>
+        </div>
+      </div>
+      <div class="pool-status" id="pool-status">准备开局…</div>
+      <div class="panel">
+        <div class="actions" style="grid-template-columns:1fr 1fr">
+          <button id="pool-restart">🔄 新一局</button>
+          <button id="pool-resign" class="danger">🏳 认输</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 特效层 -->
   <div id="fx-layer"></div>
 
@@ -253,6 +311,35 @@
       <div class="btns">
         <button id="pve-cancel">返回</button>
         <button id="pve-start" class="primary">开始对局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 桌球开局弹窗 -->
+  <div class="overlay" id="dialog-pool">
+    <div class="dialog">
+      <h2>🎱 桌球人机对战</h2>
+      <div class="row">
+        <label>先手</label>
+        <select id="pool-first">
+          <option value="player" selected>我先开球</option>
+          <option value="ai">AI 先开球</option>
+          <option value="random">随机</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>AI 棋力</label>
+        <select id="pool-level">
+          <option value="1">入门 —— 瞄不准，纯送</option>
+          <option value="2">初级 —— 常失误</option>
+          <option value="3" selected>中级 —— 有走位意识</option>
+          <option value="4">高级 —— 稳健走位</option>
+          <option value="5">大师 —— 全力瞄准，谨慎挑战</option>
+        </select>
+      </div>
+      <div class="btns">
+        <button id="pool-cancel">返回</button>
+        <button id="pool-start" class="primary">开始对局</button>
       </div>
     </div>
   </div>
@@ -428,6 +515,10 @@
 <script src="/js/effects.js"></script>
 <script src="/js/audio.js"></script>
 <script src="/js/net.js"></script>
+<script src="/js/pool-phys.js"></script>
+<script src="/js/pool-rules.js"></script>
+<script src="/js/pool-ai.js"></script>
+<script src="/js/pool-ui.js"></script>
 <script src="/js/app.js"></script>
 </body>
 </html>
