@@ -33,6 +33,10 @@
 
   /* ---------- 候选枚举 ---------- */
   const MAX_CANDS = 60;
+  /* P-3 性能修复：散乱局面 60 候选 × 全程 simulate 同步评分阻塞主线程 65s+（Task 14 验收实测）。
+   * 枚举已按「目标球→袋口距离」升序，几何距离远的进球概率低——只取最近 20 个进入评分，其余放弃 */
+  const MAX_SCORE_CANDS = 20;
+  const SCORE_MAX_STEPS = 720;   // 评分模拟早停步数（720 步 = 6s 物理上限，进球/走位判断足够）
   function enumerate(state, rs, who) {
     const cue = state.cue;
     const balls = state.balls.filter(b => !b.potted);
@@ -64,9 +68,10 @@
   const AIM_ERR = { 1: 1.5, 2: 0.8, 3: 0.4, 4: 0.15, 5: 0.03 };   // 度
   const POW_ERR = { 1: 0.20, 2: 0.12, 3: 0.08, 4: 0.05, 5: 0.03 };
 
-  /* 前向模拟评分（spec 6.1） */
+  /* 前向模拟评分（spec 6.1）。P-3：普通候选 720 步早停（6s 物理上限，进球/走位判断足够）；
+   * 黑八终局候选不降——胜负判定必须完整模拟到停 */
   function scoreShot(state, rs, who, c) {
-    const r = P.simulate(state, c);
+    const r = P.simulate(state, c, c.targetId === 8 ? undefined : SCORE_MAX_STEPS);
     let s = 0;
     const myGroup = rs.groups[who];
     const cleared = myGroup && (rs.pottedBy[who] || []).filter(id => (id <= 7 ? 'solid' : 'stripe') === myGroup).length >= 7;
@@ -99,23 +104,18 @@
     return best - (nearRail ? 5 : 0);
   }
 
-  function chooseShot(state, rs, who, level) {
-    const cands = enumerate(state, rs, who);
-    if (!cands.length) {
-      /* 无进球候选：安全杆——轻推最近己方球碰库 */
-      const balls = state.balls.filter(b => !b.potted && b.id !== 8);
-      const g = rs.groups[who];
-      const mine = g ? balls.filter(b => (b.id <= 7 ? 'solid' : 'stripe') === g) : balls;
-      if (!mine.length) return { angle: 0, power: 0.2, spinX: 0, spinY: 0, targetId: null, pocketIdx: -1 };
-      const t = mine.sort((a, b) => Math.hypot(a.x - state.cue.x, a.y - state.cue.y) - Math.hypot(b.x - state.cue.x, b.y - state.cue.y))[0];   // mine 是 filter 新数组，可原地排：取距母球最近者，0.25 力度才够得着
-      return { angle: Math.atan2(t.y - state.cue.y, t.x - state.cue.x), power: 0.25, spinX: 0, spinY: 0, targetId: t.id, pocketIdx: -1 };
-    }
-    let best = null, bestScore = -Infinity;
-    for (const c of cands) {
-      const s = scoreShot(state, rs, who, c);
-      if (s > bestScore) { bestScore = s; best = c; }
-    }
-    /* 执行层误差（spec 6.2：算法层相同，误差只在执行层） */
+  /* 无进球候选：安全杆——轻推最近己方球碰库（chooseShot / chooseShotAsync 共用兜底） */
+  function safeShot(state, rs, who) {
+    const balls = state.balls.filter(b => !b.potted && b.id !== 8);
+    const g = rs.groups[who];
+    const mine = g ? balls.filter(b => (b.id <= 7 ? 'solid' : 'stripe') === g) : balls;
+    if (!mine.length) return { angle: 0, power: 0.2, spinX: 0, spinY: 0, targetId: null, pocketIdx: -1 };
+    const t = mine.sort((a, b) => Math.hypot(a.x - state.cue.x, a.y - state.cue.y) - Math.hypot(b.x - state.cue.x, b.y - state.cue.y))[0];   // mine 是 filter 新数组，可原地排：取距母球最近者，0.25 力度才够得着
+    return { angle: Math.atan2(t.y - state.cue.y, t.x - state.cue.x), power: 0.25, spinX: 0, spinY: 0, targetId: t.id, pocketIdx: -1 };
+  }
+
+  /* 执行层误差（spec 6.2：算法层相同，误差只在执行层；chooseShot / chooseShotAsync 共用） */
+  function applyLevelError(best, level) {
     const errDeg = AIM_ERR[level] * (Math.random() * 2 - 1);
     const errPow = POW_ERR[level] * (Math.random() * 2 - 1);
     best.angle += errDeg * Math.PI / 180;
@@ -123,5 +123,33 @@
     return best;
   }
 
-  return { aimAt, clearPath, enumerate, chooseShot, AIM_ERR, POW_ERR, MAX_CANDS };
+  /* 评分选杆（同步版）：保留给 Node 测试与兼容（P-3 前先筛 20 候选，整体耗时已大幅下降） */
+  function chooseShot(state, rs, who, level) {
+    const cands = enumerate(state, rs, who).slice(0, MAX_SCORE_CANDS);   // P-3 预筛：按 dist 升序取最近 20
+    if (!cands.length) return safeShot(state, rs, who);
+    let best = null, bestScore = -Infinity;
+    for (const c of cands) {
+      const s = scoreShot(state, rs, who, c);
+      if (s > bestScore) { bestScore = s; best = c; }
+    }
+    return applyLevelError(best, level);
+  }
+
+  /* 异步分片评分（P-3）：每批 5 个候选，批间 setTimeout(0) 让出主线程——AI 思考期间页面渲染不冻结。
+   * 评分逻辑与 chooseShot 完全一致，仅调度方式不同 */
+  async function chooseShotAsync(state, rs, who, level) {
+    const cands = enumerate(state, rs, who).slice(0, MAX_SCORE_CANDS);
+    if (!cands.length) return safeShot(state, rs, who);
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < cands.length; i += 5) {
+      for (const c of cands.slice(i, i + 5)) {
+        const s = scoreShot(state, rs, who, c);
+        if (s > bestScore) { bestScore = s; best = c; }
+      }
+      if (i + 5 < cands.length) await new Promise(r => setTimeout(r, 0));   // 批间让出（最后一批不必）
+    }
+    return applyLevelError(best, level);
+  }
+
+  return { aimAt, clearPath, enumerate, chooseShot, chooseShotAsync, AIM_ERR, POW_ERR, MAX_CANDS, MAX_SCORE_CANDS };
 });

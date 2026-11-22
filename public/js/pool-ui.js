@@ -336,10 +336,11 @@
     G.phase = 'ai-thinking';
     $('pool-status').textContent = 'AI 思考中…';
     if (G.aiTimer) clearTimeout(G.aiTimer);
-    G.aiTimer = setTimeout(() => {
+    G.aiTimer = setTimeout(async () => {           // P-3：chooseShotAsync 分片评分，AI 思考期间页面不冻结
       if (!G || G.phase !== 'ai-thinking') return;   // 离开对局/换局后旧回调作废
       if (G.rs.ballInHand) placeCueBest();           // 裁决1：先摆位再选杆（选杆读到的母球位才是出杆位）
-      const shot = PA.chooseShot(G.state, G.rs, 'ai', G.level);
+      const shot = await PA.chooseShotAsync(G.state, G.rs, 'ai', G.level);
+      if (!G || G.phase !== 'ai-thinking') return;   // await 让出期间离开/换局/重入：作废本杆
       fireShot(shot, 'ai');
     }, 800);
   }

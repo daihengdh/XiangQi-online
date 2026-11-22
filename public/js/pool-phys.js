@@ -242,7 +242,7 @@
   /* ---------- simulate：spec 4.6 纯函数接口（黑八场景模拟副本隔离，供 UI 播帧 / AI 前向模拟复用） ---------- */
 
   /* simulate：深拷贝 → 施加初速与旋转 → 复用 step 循环推进至全停 → 抽帧 + 汇总事件 */
-  function simulate(state, shot) {
+  function simulate(state, shot, maxSteps) {
     const st = cloneState(state);
     beginShot(st);
     const v = shot.power * V_MAX;
@@ -255,7 +255,8 @@
     let frameTick = 0;
     let hitFrame = null, hitSeen = false;        // hitFrame：firstHit 发生后 push 的首个快照帧（Task 4 裁决1）
     const FRAME_EVERY = 3;                       // 每 3 个物理步记录一帧（40fps 插值源）
-    for (let i = 0; i < 120 * 12 && !allStopped(st); i++) {   // 上限 12s 防死循环
+    const stepBudget = maxSteps || 120 * 12;     // 默认 1440 步（12s 上限）不变；AI 评分场景可传短预算早停（P-3）
+    for (let i = 0; i < stepBudget && !allStopped(st); i++) {
       // 旋转每步衰减：0.6^(DT) → 每秒保留 SPIN_DECAY
       const decay = Math.pow(SPIN_DECAY, DT);
       st.cue.spinX *= decay; st.cue.spinY *= decay;

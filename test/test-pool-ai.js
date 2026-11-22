@@ -2,6 +2,7 @@
 'use strict';
 const P = require('../public/js/pool-phys.js');
 const A = require('../public/js/pool-ai.js');
+const R = require('../public/js/pool-rules.js');
 
 let passed = 0, failed = 0;
 function assert(cond, msg) { if (cond) { passed++; } else { failed++; console.error('  ✗ FAIL: ' + msg); } }
@@ -37,6 +38,7 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(cands.length > 0, '能枚举出候选杆');
   assert(cands.length <= 60, '候选上限 60（防 UI 阻塞）');
   assert(cands.every(c => typeof c.angle === 'number' && c.power > 0 && c.power <= 1), '候选参数齐备');
+  for (let i = 1; i < cands.length; i++) assert(cands[i].dist >= cands[i - 1].dist, '候选按 dist 升序（P-3 预筛前提）');
 }
 
 /* ---------- 4. 评分选杆：简单直球局面能选出进球杆 ---------- */
@@ -70,5 +72,30 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(rates[3] <= rates[4] && rates[0] <= rates[2], '梯度整体单调（允许相邻档波动）');
 }
 
-console.log(`\npool-ai: ${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+/* ---------- 6. P-3 计时断言：chooseShotAsync 真实散乱局面 < 3s 完成 ---------- */
+(async () => {
+  /* 真实 rackBalls + 全力开球 simulate 出 15 球散乱局面（Task 14 验收 P-3 的 65s+ 冻结场景） */
+  const state = P.rackBalls();
+  const brk = P.simulate(state, { angle: 0, power: 0.95, spinX: 0, spinY: 0 });
+  const fin = brk.frames[brk.frames.length - 1];
+  state.cue.x = fin.cue.x; state.cue.y = fin.cue.y;
+  for (const fb of fin.balls) {
+    const b = state.balls.find(x => x.id === fb.id);
+    if (b) { b.x = fb.x; b.y = fb.y; }
+  }
+  const scattered = state.balls.filter(b => !b.potted).length;
+  const rs = R.newGame('ai');
+  rs.phase = 'playing'; rs.breakDone = true;
+  rs.groups.ai = 'solid'; rs.groups.player = 'stripe';
+  const t0 = Date.now();
+  const shot = await A.chooseShotAsync(state, rs, 'ai', 3);
+  const dt = Date.now() - t0;
+  console.log(`  · 散乱局面（${scattered} 球在台）chooseShotAsync 耗时 ${dt}ms`);
+  assert(shot && typeof shot.angle === 'number' && shot.power > 0 && shot.power <= 1, 'chooseShotAsync 返回合法杆法');
+  assert(dt < 3000, `散乱局面（${scattered} 球在台）chooseShotAsync 计时 ${dt}ms < 3000ms（P-3 验收线）`);
+  /* 预筛生效：评分候选不超过 MAX_SCORE_CANDS（同步版同口径） */
+  assert(A.MAX_SCORE_CANDS === 20, '评分候选上限 20（60 枚举 → 预筛）');
+
+  console.log(`\npool-ai: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error('  ✗ CRASH:', e); process.exit(1); });
