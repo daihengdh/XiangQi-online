@@ -112,7 +112,12 @@
     const tangent = { x: -dy / d, y: dx / d };
     const dot = dir.x * tangent.x + dir.y * tangent.y;
     const spin = G.spin || { x: 0, y: 0 };
-    const off = { x: tangent.x * dot * 200 + dir.x * spin.y * 220, y: tangent.y * dot * 200 + dir.y * spin.y * 220 };
+    /* 塞侧偏：垂直于出杆方向 (-dir.y, dir.x) 按 spin.x 侧偏（右塞为正），系数与高/低杆同量级 */
+    const side = { x: -dir.y * spin.x * 120, y: dir.x * spin.x * 120 };
+    const off = {
+      x: tangent.x * dot * 200 + dir.x * spin.y * 220 + side.x,
+      y: tangent.y * dot * 200 + dir.y * spin.y * 220 + side.y,
+    };
     ctx.strokeStyle = 'rgba(160,220,255,.9)';
     ctx.beginPath(); ctx.moveTo(hit.ghost.x, hit.ghost.y);
     ctx.lineTo(hit.ghost.x + off.x, hit.ghost.y + off.y); ctx.stroke();
