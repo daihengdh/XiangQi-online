@@ -372,7 +372,9 @@
 
   function showGameOver(winner) {
     $('pool-status').textContent = winner === 'player' ? '🏆 你赢了！' : '💀 AI 获胜';
-    G.onGameOver && G.onGameOver(winner);   // Task 13 接战绩
+    /* 战绩上报（Task 13）：G.level 异常未初始化时兜底中级 3 档 */
+    if (window.Stats) Stats.recordPool(Stats.currentName(), G.level || 3, winner === 'player');
+    G.onGameOver && G.onGameOver(winner);
   }
 
   /* ---------- 击球点选择器（G.spin 在 enter 初始化对象中建 { x: 0, y: 0 }） ---------- */

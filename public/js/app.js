@@ -2328,7 +2328,8 @@
       $('stat-pve').textContent = '暂无对局';
       $('stat-pvp').textContent = '暂无对局';
       $('stat-eg').textContent = '未开始';
-      ['stat-pve-rate', 'stat-pvp-rate', 'stat-eg-rate'].forEach(id => $(id).textContent = '—');
+      $('stat-pool').textContent = '暂无对局';
+      ['stat-pve-rate', 'stat-pvp-rate', 'stat-eg-rate', 'stat-pool-rate'].forEach(id => $(id).textContent = '—');
       return;
     }
     $('stat-pve').textContent = s.pve.win + '胜' + s.pve.lose + '负';
@@ -2338,6 +2339,13 @@
     const cleared = s.endgame.cleared.length;
     $('stat-eg').textContent = '通过 ' + cleared + '/10 关';
     $('stat-eg-rate').textContent = s.endgame.total ? s.endgame.rate + '% 成功率' : '—';
+    /* 桌球战绩（Task 13） */
+    const poolEl = document.getElementById('stat-pool');
+    if (poolEl && s && s.pool) {
+      poolEl.textContent = `${s.pool.win}胜${s.pool.lose}负`;
+      const rateEl = document.getElementById('stat-pool-rate');
+      if (rateEl) rateEl.textContent = s.pool.total ? `胜率 ${s.pool.rate}%` : '—';
+    }
   }
 
   /* ---------- 大厅登录 / 注册（输昵称即可，首次自动注册） ---------- */
