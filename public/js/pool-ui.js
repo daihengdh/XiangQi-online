@@ -258,6 +258,55 @@
     }
   }
 
+  /* ---------- 击球点选择器（G.spin 在 enter 初始化对象中建 { x: 0, y: 0 }） ---------- */
+  $('pool-spin-btn').addEventListener('click', () => {
+    const pop = $('pool-spin-popup');
+    pop.style.display = pop.style.display === 'none' ? '' : 'none';
+    drawSpinDisc();
+  });
+
+  function drawSpinDisc() {
+    const c = $('pool-spin-canvas'), ctx = c.getContext('2d');
+    const R = 80, cx = 90, cy = 90;
+    ctx.clearRect(0, 0, 180, 180);
+    /* 母球盘面 */
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7);
+    const grad = ctx.createRadialGradient(cx - 20, cy - 20, 10, cx, cy, R);
+    grad.addColorStop(0, '#fff'); grad.addColorStop(1, '#c9c4b8');
+    ctx.fillStyle = grad; ctx.fill();
+    ctx.strokeStyle = '#999'; ctx.stroke();
+    /* 有效击球区（半径 0.75R）与十字参考线 */
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(cx, cy, R * 0.75, 0, 7); ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+    ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+    ctx.setLineDash([]);
+    /* 当前击球点标记 */
+    const sx = cx + G.spin.x * R * 0.75, sy = cy - G.spin.y * R * 0.75;
+    ctx.beginPath(); ctx.arc(sx, sy, 8, 0, 7); ctx.fillStyle = '#d43b2e'; ctx.fill();
+  }
+
+  $('pool-spin-canvas').addEventListener('mousedown', e => setSpinFromEvent(e));
+  $('pool-spin-canvas').addEventListener('mousemove', e => { if (e.buttons) setSpinFromEvent(e); });
+
+  function setSpinFromEvent(e) {
+    const r = $('pool-spin-canvas').getBoundingClientRect();
+    const x = (e.clientX - r.left - 90) / (80 * 0.75);
+    const y = -(e.clientY - r.top - 90) / (80 * 0.75);
+    const d = Math.hypot(x, y);
+    if (d > 1) { G.spin.x = x / d; G.spin.y = y / d; } else { G.spin.x = x; G.spin.y = y; }
+    drawSpinDisc();
+    updateSpinBtn();
+  }
+
+  function updateSpinBtn() {
+    const { x, y } = G.spin;
+    const names = [];
+    if (y > 0.3) names.push('高杆'); else if (y < -0.3) names.push('低杆');
+    if (x > 0.3) names.push('右塞'); else if (x < -0.3) names.push('左塞');
+    $('pool-spin-btn').textContent = names.length ? `🎯 ${names.join('·')}` : '🎯 击球点：居中';
+  }
+
   /* ---------- 渲染循环 ---------- */
   let rafId = 0;
   function loop() { render(); rafId = requestAnimationFrame(loop); }

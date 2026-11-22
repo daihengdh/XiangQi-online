@@ -877,3 +877,6 @@ body {
 .power-bar { flex: 1; height: 14px; background: rgba(0,0,0,.3); border-radius: 7px; overflow: hidden; }
 #pool-power-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#7ec850,#e8b93c,#d43b2e); }
 .pool-status { padding: 10px; border-radius: 10px; background: rgba(0,0,0,.2); color: #f4e2bc; font-size: 14px; text-align: center; min-height: 20px; }
+#pool-spin-popup { position: absolute; z-index: 10; background: #2c2419; border: 1px solid #6b543a; border-radius: 10px; padding: 10px; text-align: center; }
+#pool-spin-popup .spin-tip { font-size: 12px; color: #c9b98f; margin-top: 6px; }
+#pool-cue-panel { position: relative; }
