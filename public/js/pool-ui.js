@@ -151,6 +151,12 @@
   }
 
   function enter(firstPlayer, level) {
+    /* 重入清理（新一局按钮直接 enter，不经过 leave）：作废上一局 AI 计时器、摘自由球监听 */
+    if (G) {
+      if (G.aiTimer) clearTimeout(G.aiTimer);
+      cv.removeEventListener('mousemove', dragCue);
+      cv.removeEventListener('mousedown', dropCue);
+    }
     showScene('scene-pool');
     $('game-switch').value = 'pool';
     G = {
@@ -172,11 +178,13 @@
     fitCanvas();
     fitPoolScale();
     cancelAnimationFrame(rafId);   // 防重复进入叠加渲染循环
-    /* 复位上一局残留 UI：力度条、击球点按钮/弹层（弹层重绘使红点回中） */
+    /* 复位上一局残留 UI：力度条、击球点按钮/弹层（弹层重绘使红点回中）、难度高亮随开局弹窗同步 */
     updatePowerBar(0);
     $('pool-spin-btn').textContent = '🎯 击球点：居中';
     $('pool-spin-popup').style.display = 'none';
     drawSpinDisc();
+    document.querySelectorAll('#pool-level-panel .ai-levels button[data-lv]').forEach(b =>
+      b.classList.toggle('sel', +b.dataset.lv === (level || 3)));
     $('pool-status').textContent = firstPlayer === 'player' ? '你先开球，瞄准后拉杆击球' : 'AI 先开球';
     loop();
     if (G.rs.turn === 'ai') aiTurn();   // AI 先手：直接进入 AI 回合
@@ -213,6 +221,24 @@
       SFX.S.click();
     };
   });
+
+  /* 新一局：以当前局的先手/难度重入 enter（enter 内部完成旧局计时器/监听清理后全新开局） */
+  $('pool-restart').onclick = () => {
+    SFX.S.click();
+    if (!G) return;
+    const first = G.first, level = G.level;
+    enter(first, level);
+  };
+
+  /* 认输：等价被判负结算（战绩按负场记录，与犯规判负一致）；仅玩家回合可点 */
+  $('pool-resign').onclick = () => {
+    SFX.S.click();
+    if (!G || G.phase !== 'aim' || G.rs.turn !== 'player') return;   // phase 守卫：滚动/AI思考/自由球/已结束不可认输
+    G.phase = 'over';
+    G.rs.phase = 'over';
+    G.rs.winner = 'ai';
+    showGameOver('ai');
+  };
 
   /* ---------- 鼠标瞄准（玩家回合才生效） ---------- */
   const cv = $('pool-board');
@@ -256,7 +282,8 @@
     G.phase = 'rolling';
     const r = P.simulate(G.state, shot);
     G.lastSim = r;                    // Task 12 用来判定流转
-    playFrames(r.frames, () => {
+    const owner = G;                  // 本杆归属的对局实例：播放/结算只对原对局生效（新一局按钮中途重入不串局）
+    playFrames(r.frames, owner, () => {
       syncFromSim(r);                 // 用 simulate 末帧覆盖 G.state（simulate 深拷贝隔离了入参）
       G.phase = 'aim';
       G.power = 0; updatePowerBar(0);   // 力度条复位，防下一杆误用残留力度
@@ -264,10 +291,10 @@
     });
   }
 
-  function playFrames(frames, done) {
+  function playFrames(frames, owner, done) {
     let i = 0;
     const timer = setInterval(() => {
-      if (!G) { clearInterval(timer); return; }   // 播放中离开对局（G 置空）：终止计时器，不再回写
+      if (G !== owner) { clearInterval(timer); return; }   // 播放中离开（G 置空）或新一局重入（G 换实例）：终止，不回写不结算
       const f = frames[i++];
       if (!f) { clearInterval(timer); done(); return; }
       G.state.cue.x = f.cue.x; G.state.cue.y = f.cue.y;
@@ -317,16 +344,40 @@
     }, 800);
   }
 
-  /* AI 自由球：把母球摆到距最近己方球 600mm 的可达点（简化：己方球后方，朝台心方向退 500mm） */
+  /* AI 自由球：母球摆到参考球朝台心方向 500mm 的可达点（与参考球同侧留出出杆角度）。
+   * 出界 clamp 到 [BALL_R, 边界-BALL_R]；clamp/沿途压球则沿台心方向收缩距离重试，
+   * 仍不行在台心附近螺旋找空位（台心区几乎必空，兜底保证必有落点） */
   function placeCueBest() {
     const balls = G.state.balls.filter(b => !b.potted);
     const g = G.rs.groups.ai;
     const mine = g ? balls.filter(b => (b.id <= 7 ? 'solid' : 'stripe') === g) : balls.filter(b => b.id !== 8);
     const t = (mine.length ? mine : balls)[0];   // 已清组（只剩黑八可打）等空组兜底：随便贴一台面余球
-    const dx = P.TABLE_W / 2 - t.x, dy = P.TABLE_H / 2 - t.y;
+    const cx = P.TABLE_W / 2, cy = P.TABLE_H / 2;
+    const dx = cx - t.x, dy = cy - t.y;
     const d = Math.hypot(dx, dy) || 1;
-    G.state.cue.x = t.x - dx / d * 500;
-    G.state.cue.y = t.y - dy / d * 500;
+    const ux = dx / d, uy = dy / d;   // 参考球 → 台心单位向量
+    const inBounds = (x, y) => x >= P.BALL_R && x <= P.TABLE_W - P.BALL_R && y >= P.BALL_R && y <= P.TABLE_H - P.BALL_R;
+    const overlaps = (x, y) => balls.some(b => Math.hypot(b.x - x, b.y - y) < P.BALL_R * 2.05);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    let spot = null;
+    for (const dist of [500, 400, 300, 200, 100]) {   // 朝台心收缩重试
+      const x = clamp(t.x + ux * dist, P.BALL_R, P.TABLE_W - P.BALL_R);
+      const y = clamp(t.y + uy * dist, P.BALL_R, P.TABLE_H - P.BALL_R);
+      if (inBounds(x, y) && !overlaps(x, y)) { spot = { x, y }; break; }
+    }
+    if (!spot) {   // 台心附近螺旋找空位：0/80/160/240/320mm 五圈 × 8 方位
+      outer:
+      for (const r of [0, 80, 160, 240, 320]) {
+        for (let a = 0; a < 8; a++) {
+          const x = clamp(cx + r * Math.cos(a * Math.PI / 4), P.BALL_R, P.TABLE_W - P.BALL_R);
+          const y = clamp(cy + r * Math.sin(a * Math.PI / 4), P.BALL_R, P.TABLE_H - P.BALL_R);
+          if (!overlaps(x, y)) { spot = { x, y }; break outer; }
+        }
+      }
+    }
+    if (!spot) spot = { x: cx, y: cy };   // 理论不可达（15 球排不下整个台面）：最后兜底放台心
+    G.state.cue.x = spot.x;
+    G.state.cue.y = spot.y;
     G.state.cue.potted = false;
     G.rs.ballInHand = false;   // Task 12 契约：自由球由执行方在摆放完成后重置
   }
@@ -352,6 +403,7 @@
     const overlap = G.state.balls.some(b => !b.potted &&
       Math.hypot(b.x - G.state.cue.x, b.y - G.state.cue.y) < P.BALL_R * 2.05);
     if (overlap) { $('pool-status').textContent = '⚠ 不能压在球上，换个位置'; return; }
+    G.rs.ballInHand = false;   // 修复：玩家自由球执行完成按 pool-rules 契约由执行方重置（漏掉则 AI 回合误判自由球白得摆位）
     cv.removeEventListener('mousemove', dragCue);
     cv.removeEventListener('mousedown', dropCue);
     G.phase = 'aim';
