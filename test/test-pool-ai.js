@@ -39,5 +39,36 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(cands.every(c => typeof c.angle === 'number' && c.power > 0 && c.power <= 1), '候选参数齐备');
 }
 
+/* ---------- 4. 评分选杆：简单直球局面能选出进球杆 ---------- */
+{
+  /* 母球、5 号球、右上角袋接近共线 */
+  const state = P.rackBalls();
+  state.cue = { x: 500, y: 790, vx: 0, vy: 0, sleeping: true, id: 0 };
+  state.balls = [{ id: 5, x: 1800, y: 620, vx: 0, vy: 0, sleeping: true }];
+  const rs = { phase: 'grouping', groups: { player: 'solid', ai: 'stripe' }, pottedBy: { player: [], ai: [] } };
+  const shot = A.chooseShot(state, rs, 'player', 5);
+  assert(shot && typeof shot.angle === 'number', '大师档能选出候选杆');
+}
+/* ---------- 5. 五档命中率梯度 ---------- */
+{
+  /* 固定中等难度局面：直线进球，执行 N 次统计实际进球率 */
+  function hitRate(level, N) {
+    let hit = 0;
+    for (let i = 0; i < N; i++) {
+      const state = P.rackBalls();
+      state.cue = { x: 500, y: 790, vx: 0, vy: 0, sleeping: true, id: 0 };
+      state.balls = [{ id: 5, x: 1800, y: 620, vx: 0, vy: 0, sleeping: true }];
+      const shot = A.chooseShot(state, { phase: 'grouping', groups: { player: 'solid', ai: 'stripe' }, pottedBy: { player: [], ai: [] } }, 'player', level);
+      const r = P.simulate(state, shot);
+      if (r.events.potted.includes(5)) hit++;
+    }
+    return hit / N;
+  }
+  const N = 60;
+  const rates = [1, 2, 3, 4, 5].map(lv => hitRate(lv, N));
+  assert(rates[0] < rates[4], `入门(${(rates[0]*100).toFixed(0)}%) < 大师(${(rates[4]*100).toFixed(0)}%)`);
+  assert(rates[3] <= rates[4] && rates[0] <= rates[2], '梯度整体单调（允许相邻档波动）');
+}
+
 console.log(`\npool-ai: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

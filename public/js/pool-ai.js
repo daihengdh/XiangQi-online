@@ -60,5 +60,68 @@
     return cands.slice(0, MAX_CANDS);
   }
 
-  return { aimAt, clearPath, enumerate, MAX_CANDS };
+  /* ---------- 五档参数（spec 6.2） ---------- */
+  const AIM_ERR = { 1: 1.5, 2: 0.8, 3: 0.4, 4: 0.15, 5: 0.03 };   // 度
+  const POW_ERR = { 1: 0.20, 2: 0.12, 3: 0.08, 4: 0.05, 5: 0.03 };
+
+  /* 前向模拟评分（spec 6.1） */
+  function scoreShot(state, rs, who, c) {
+    const r = P.simulate(state, c);
+    let s = 0;
+    const myGroup = rs.groups[who];
+    const cleared = myGroup && (rs.pottedBy[who] || []).filter(id => (id <= 7 ? 'solid' : 'stripe') === myGroup).length >= 7;
+    for (const id of r.events.potted) {
+      const g = id === 8 ? 'black8' : (id <= 7 ? 'solid' : 'stripe');
+      if (id === 8) s += cleared ? 500 : -200;                       // 黑八：能赢/提前送
+      else if (!myGroup || g === myGroup) s += 50;                    // 己方球
+      else s += 5;                                                    // 对方球（少量分不鼓励）
+    }
+    if (r.events.cueBallPotted) s -= 100;                             // 母球落袋（spec 犯规 -100）
+    if (r.events.firstHit === null) s -= 60;                          // 空杆犯规风险
+    /* 走位粗估：母球停点与各己方球的可达性 */
+    const last = r.frames[r.frames.length - 1];
+    s += positional(last, state, who) * 2;
+    return s;
+  }
+
+  function positional(lastFrame, origState, who) {
+    /* 简化走位分：母球停点到最近己方球有畅通路径 +，太贴库 - */
+    const cue = { x: lastFrame.cue.x, y: lastFrame.cue.y };
+    let best = -5;
+    for (const b of lastFrame.balls) {
+      if (b.id === 8 || b.vx !== 0) continue;
+      const d = Math.hypot(b.x - cue.x, b.y - cue.y);
+      if (d < 300 || d > 1600) continue;
+      if (clearPath(cue, b, lastFrame.balls)) best = Math.max(best, 10);   // 复用泛化 clearPath：帧球数组缺 potted 字段按非 potted 处理
+    }
+    const nearRail = cue.x < P.BALL_R * 2 || cue.y < P.BALL_R * 2 ||
+                     cue.x > P.TABLE_W - P.BALL_R * 2 || cue.y > P.TABLE_H - P.BALL_R * 2;
+    return best - (nearRail ? 5 : 0);
+  }
+
+  function chooseShot(state, rs, who, level) {
+    const cands = enumerate(state, rs, who);
+    if (!cands.length) {
+      /* 无进球候选：安全杆——轻推最近己方球碰库 */
+      const balls = state.balls.filter(b => !b.potted && b.id !== 8);
+      const g = rs.groups[who];
+      const mine = g ? balls.filter(b => (b.id <= 7 ? 'solid' : 'stripe') === g) : balls;
+      if (!mine.length) return { angle: 0, power: 0.2, spinX: 0, spinY: 0, targetId: null, pocketIdx: -1 };
+      const t = mine[0];
+      return { angle: Math.atan2(t.y - state.cue.y, t.x - state.cue.x), power: 0.25, spinX: 0, spinY: 0, targetId: t.id, pocketIdx: -1 };
+    }
+    let best = null, bestScore = -Infinity;
+    for (const c of cands) {
+      const s = scoreShot(state, rs, who, c);
+      if (s > bestScore) { bestScore = s; best = c; }
+    }
+    /* 执行层误差（spec 6.2：算法层相同，误差只在执行层） */
+    const errDeg = AIM_ERR[level] * (Math.random() * 2 - 1);
+    const errPow = POW_ERR[level] * (Math.random() * 2 - 1);
+    best.angle += errDeg * Math.PI / 180;
+    best.power = Math.min(1, Math.max(0.05, best.power * (1 + errPow)));
+    return best;
+  }
+
+  return { aimAt, clearPath, enumerate, chooseShot, AIM_ERR, POW_ERR, MAX_CANDS };
 });
