@@ -2241,6 +2241,13 @@
 
   $('btn-back').onclick = () => {
     SFX.S.click();
+    if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) {
+      PoolUI.leave();
+      $('mode-tag').textContent = '大厅';
+      updateLobbyNet();
+      renderStatsPanel();
+      return;
+    }
     if (G.mode === 'pvp' && G.net) {
       if (confirm('离开将放弃当前对局，确定？')) { G.net.leave(); G.netRoom = null; }
       else return;

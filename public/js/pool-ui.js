@@ -10,6 +10,9 @@
   function showScene(name) {
     document.querySelectorAll('.scene').forEach(s => s.classList.remove('active'));
     $(name).classList.add('active');
+    const inPoolGame = name === 'scene-pool';
+    $('btn-back').style.display = inPoolGame ? '' : 'none';
+    $('mode-tag').textContent = inPoolGame ? '桌球对战' : '大厅';
   }
 
   let G = null;   // 全局球局状态：{ state, rs, level, first, phase: 'aim'|'pull'|'rolling'|'ai-thinking'|'ball-in-hand'|'over', angle, power, spin, mouse }
@@ -175,8 +178,7 @@
     /* 重入清理（新一局按钮直接 enter，不经过 leave）：作废上一局 AI 计时器、摘自由球监听 */
     if (G) {
       if (G.aiTimer) clearTimeout(G.aiTimer);
-      cv.removeEventListener('mousemove', dragCue);
-      cv.removeEventListener('mouseup', dropCue);
+      removePoolPointerListeners();
     }
     showScene('scene-pool');
     $('game-switch').value = 'pool';
@@ -214,9 +216,7 @@
   function leave() {
     cancelAnimationFrame(rafId);   // 停渲染循环
     if (G && G.aiTimer) clearTimeout(G.aiTimer);   // 作废在算 AI（同象棋 thinkToken 思路）
-    /* 自由球拖摆监听可能未走到 dropCue 成功路径（中途离开）：显式摘除防换局重复绑定 */
-    cv.removeEventListener('mousemove', dragCue);
-    cv.removeEventListener('mouseup', dropCue);
+    removePoolPointerListeners();
     G = null;                      // 重置状态
     showScene('scene-lobby');
   }
@@ -261,37 +261,86 @@
     showGameOver('ai');
   };
 
-  /* ---------- 鼠标瞄准（玩家回合才生效） ---------- */
+  /* ---------- Pointer Events 交互：瞄准、拉杆、自由球统一走 pointer capture；鼠标浏览器也由 PointerEvent 覆盖 ---------- */
   const cv = $('pool-board');
-  cv.addEventListener('mousemove', e => {
-    if (!G || G.phase !== 'aim' || G.rs.turn !== 'player') return;
-    const m = toLogic(e);
-    G.angle = Math.atan2(m.y - G.state.cue.y, m.x - G.state.cue.x);
-  });
-
-  /* ---------- 拉杆 ---------- */
+  let activePointerId = null;
   let pullStart = null;
-  cv.addEventListener('mousedown', e => {
-    if (!G || G.rs.turn !== 'player') return;
-    if (G.phase === 'aim') { G.phase = 'pull'; G.power = 0; pullStart = toLogic(e); }
-    else if (G.phase === 'pull') { /* 继续调整 */ }
-  });
-  cv.addEventListener('mousemove', e => {
-    if (!G || G.phase !== 'pull' || G.rs.turn !== 'player') return;
-    const m = toLogic(e);
-    /* 拉杆距离 = 鼠标在出杆反方向上的投影 */
+
+  function pointerButtons(e) { return e.pointerType === 'mouse' ? e.buttons : 1; }
+  function pointFor(e) { return toLogic(e); }
+  function updateAim(e) {
+    if (!G || G.phase !== 'aim' || G.rs.turn !== 'player') return;
+    const m = pointFor(e);
+    G.angle = Math.atan2(m.y - G.state.cue.y, m.x - G.state.cue.x);
+  }
+  function updatePull(e) {
+    if (!G || G.phase !== 'pull' || G.rs.turn !== 'player' || !pointerButtons(e)) return;
+    const m = pointFor(e);
     const dx = m.x - G.state.cue.x, dy = m.y - G.state.cue.y;
     const back = -(dx * Math.cos(G.angle) + dy * Math.sin(G.angle));
     G.power = Math.min(1, Math.max(0, back / 300));
     updatePowerBar(G.power);
-  });
-  window.addEventListener('mouseup', () => {
+  }
+  function finishPull() {
     if (!G || G.phase !== 'pull' || G.rs.turn !== 'player') return;
     const power = G.power || 0;
-    if (power < 0.05) { G.phase = 'aim'; updatePowerBar(0); return; }   // 归零取消
+    if (power < 0.05) { G.phase = 'aim'; updatePowerBar(0); return; }
     const shot = { angle: G.angle, power, spinX: (G.spin || {}).x || 0, spinY: (G.spin || {}).y || 0 };
+    activePointerId = null;
     fireShot(shot, 'player');
-  });
+  }
+  function beginPoolPointer(e) {
+    if (!G || G.rs.turn !== 'player') return;
+    activePointerId = e.pointerId;
+    if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+    if (G.phase === 'ball-in-hand') {
+      dragCue(e);
+      return;
+    }
+    if (G.phase === 'aim') {
+      updateAim(e);
+      G.phase = 'pull'; G.power = 0; pullStart = pointFor(e);
+      updatePowerBar(0);
+    }
+  }
+  function movePoolPointer(e) {
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    if (G && G.phase === 'aim') updateAim(e);
+    else if (G && G.phase === 'pull') updatePull(e);
+    else if (G && G.phase === 'ball-in-hand') dragCue(e);
+  }
+  function endPoolPointer(e) {
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    if (G && G.phase === 'pull') finishPull();
+    else if (G && G.phase === 'ball-in-hand') dropCue(e);
+    if (cv.releasePointerCapture && cv.hasPointerCapture && cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
+    activePointerId = null;
+  }
+  function cancelPoolPointer(e) {
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    if (G && G.phase === 'pull') { G.phase = 'aim'; G.power = 0; updatePowerBar(0); }
+    if (cv.releasePointerCapture && cv.hasPointerCapture && cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
+    activePointerId = null;
+  }
+  cv.addEventListener('pointerdown', beginPoolPointer);
+  cv.addEventListener('pointermove', movePoolPointer);
+  cv.addEventListener('pointerup', endPoolPointer);
+  cv.addEventListener('pointercancel', cancelPoolPointer);
+  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && activePointerId === null && G && G.phase === 'aim') updateAim(e); });
+  /* Older browsers without Pointer Events still receive the equivalent mouse gestures. */
+  function beginLegacyMouse(e) { if (window.PointerEvent) return; beginPoolPointer({ ...e, pointerId: 1, pointerType: 'mouse', buttons: e.buttons || 1 }); }
+  function moveLegacyMouse(e) { if (window.PointerEvent) return; movePoolPointer({ ...e, pointerId: 1, pointerType: 'mouse' }); }
+  function endLegacyMouse(e) { if (window.PointerEvent) return; endPoolPointer({ ...e, pointerId: 1, pointerType: 'mouse' }); }
+  cv.addEventListener('mousedown', beginLegacyMouse);
+  cv.addEventListener('mousemove', moveLegacyMouse);
+  window.addEventListener('mouseup', endLegacyMouse);
+
+  function removePoolPointerListeners() {
+    /* Pointer listeners are installed once; remove only the active free-ball handlers and release capture. */
+    activePointerId = null;
+    cv.removeEventListener('mousemove', dragCue);
+    cv.removeEventListener('mouseup', dropCue);
+  }
 
   function updatePowerBar(p) {
     $('pool-power-fill').style.width = (p * 100).toFixed(0) + '%';
@@ -356,12 +405,12 @@
   function aiTurn() {
     G.phase = 'ai-thinking';
     $('pool-status').textContent = 'AI 思考中…';
-    if (G.aiTimer) clearTimeout(G.aiTimer);
+    const owner = G;
     G.aiTimer = setTimeout(async () => {           // P-3：chooseShotAsync 分片评分，AI 思考期间页面不冻结
-      if (!G || G.phase !== 'ai-thinking') return;   // 离开对局/换局后旧回调作废
-      if (G.rs.ballInHand) placeCueBest();           // 裁决1：先摆位再选杆（选杆读到的母球位才是出杆位）
-      const shot = await PA.chooseShotAsync(G.state, G.rs, 'ai', G.level);
-      if (!G || G.phase !== 'ai-thinking') return;   // await 让出期间离开/换局/重入：作废本杆
+      if (G !== owner || owner.phase !== 'ai-thinking') return;   // 离开对局/换局后旧回调作废
+      if (owner.rs.ballInHand) placeCueBest();           // 先摆位再选杆（选杆读到的母球位才是出杆位）
+      const shot = await PA.chooseShotAsync(owner.state, owner.rs, 'ai', owner.level);
+      if (G !== owner || owner.phase !== 'ai-thinking') return;   // await 让出期间离开/换局：作废本杆
       fireShot(shot, 'ai');
     }, 800);
   }
@@ -404,14 +453,12 @@
     G.rs.ballInHand = false;   // Task 12 契约：自由球由执行方在摆放完成后重置
   }
 
-  /* ---------- 玩家自由球：按住拖动母球、松开落位（P-4：dropCue 由 mousedown 改 mouseup，与文案一致） ---------- */
+  /* ---------- 玩家自由球：Pointer Events 按住拖动母球、松开落位 ---------- */
   function startBallInHand(who) {
     if (who === 'ai') { aiTurn(); return; }
     G.phase = 'ball-in-hand';
     G.state.cue.potted = false;
     $('pool-status').textContent = '⚠ 对方犯规，你获自由球：拖动母球到任意合法位置后击球';
-    cv.addEventListener('mousemove', dragCue);
-    cv.addEventListener('mouseup', dropCue);
   }
   function dragCue(e) {
     if (G.phase !== 'ball-in-hand') return;
@@ -427,8 +474,7 @@
       Math.hypot(b.x - G.state.cue.x, b.y - G.state.cue.y) < P.BALL_R * 2.05);
     if (overlap) { $('pool-status').textContent = '⚠ 不能压在球上，换个位置'; return; }
     G.rs.ballInHand = false;   // 修复：玩家自由球执行完成按 pool-rules 契约由执行方重置（漏掉则 AI 回合误判自由球白得摆位）
-    cv.removeEventListener('mousemove', dragCue);
-    cv.removeEventListener('mouseup', dropCue);
+    removePoolPointerListeners();
     G.phase = 'aim';
     $('pool-status').textContent = '自由球就位，瞄准击球';
   }
@@ -480,8 +526,21 @@
     ctx.beginPath(); ctx.arc(sx, sy, 8, 0, 7); ctx.fillStyle = '#d43b2e'; ctx.fill();
   }
 
-  $('pool-spin-canvas').addEventListener('mousedown', e => setSpinFromEvent(e));
-  $('pool-spin-canvas').addEventListener('mousemove', e => { if (e.buttons) setSpinFromEvent(e); });
+  $('pool-spin-canvas').addEventListener('pointerdown', e => {
+    if ($('pool-spin-canvas').setPointerCapture) $('pool-spin-canvas').setPointerCapture(e.pointerId);
+    setSpinFromEvent(e);
+  });
+  $('pool-spin-canvas').addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || e.buttons) setSpinFromEvent(e);
+  });
+  $('pool-spin-canvas').addEventListener('pointerup', e => {
+    if ($('pool-spin-canvas').releasePointerCapture && $('pool-spin-canvas').hasPointerCapture(e.pointerId)) {
+      $('pool-spin-canvas').releasePointerCapture(e.pointerId);
+    }
+  });
+  /* Legacy mouse fallback for browsers without Pointer Events; modern browsers avoid duplicate mouse firing. */
+  $('pool-spin-canvas').addEventListener('mousedown', e => { if (!window.PointerEvent) setSpinFromEvent(e); });
+  $('pool-spin-canvas').addEventListener('mousemove', e => { if (!window.PointerEvent && e.buttons) setSpinFromEvent(e); });
 
   function setSpinFromEvent(e) {
     const r = $('pool-spin-canvas').getBoundingClientRect();

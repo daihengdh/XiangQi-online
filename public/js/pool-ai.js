@@ -34,10 +34,37 @@
   /* ---------- 候选枚举 ---------- */
   const MAX_CANDS = 60;
   /* P-3 性能修复：散乱局面 60 候选 × 全程 simulate 同步评分阻塞主线程 65s+（Task 14 验收实测）。
-   * 枚举已按「目标球→袋口距离」升序，几何距离远的进球概率低——只取最近 20 个进入评分，其余放弃 */
+   * 枚举已按「目标球→袋口距离」升序，几何距离远的进球概率低——只取最近 20 个进入评分，其余放弃。
+   * 高级档在同一上限内保留少量安全杆，避免策略候选把页面重新拖入无界模拟。 */
   const MAX_SCORE_CANDS = 20;
   const SCORE_MAX_STEPS = 720;   // 评分模拟早停步数（720 步 = 6s 物理上限，进球/走位判断足够）
-  function enumerate(state, rs, who) {
+  const SPIN_VARIANTS = [
+    { spinX: 0, spinY: 0 },
+    { spinX: 0, spinY: 0.65 },
+    { spinX: 0, spinY: -0.65 },
+    { spinX: 0.65, spinY: 0 },
+    { spinX: -0.65, spinY: 0 },
+  ];
+
+  function safetyCandidates(state, rs, who, level) {
+    const balls = state.balls.filter(b => !b.potted && b.id !== 8);
+    const g = rs.groups[who];
+    const mine = g ? balls.filter(b => R.groupOf(rs, b.id) === g) : balls;
+    const pool = mine.length ? mine : balls;
+    if (!pool.length) return [];
+    const cue = state.cue;
+    const t = pool.slice().sort((a, b) =>
+      Math.hypot(a.x - cue.x, a.y - cue.y) - Math.hypot(b.x - cue.x, b.y - cue.y))[0];
+    const baseAngle = Math.atan2(t.y - cue.y, t.x - cue.x);
+    /* 低力度碰最近己方球，配合中高级的侧塞/低杆候选争取把母球藏到库边。 */
+    const spin = level >= 4 ? { spinX: 0.35, spinY: -0.25 } : { spinX: 0, spinY: 0 };
+    return [{
+      angle: baseAngle, power: 0.25, ...spin, targetId: t.id, pocketIdx: -1,
+      dist: Infinity, safety: true,
+    }];
+  }
+
+  function enumerate(state, rs, who, level) {
     const cue = state.cue;
     const balls = state.balls.filter(b => !b.potted);
     const g = rs.groups[who];
@@ -47,6 +74,7 @@
     const canBlack8 = g && (rs.pottedBy[who] || []).filter(id => R.groupOf(rs, id) === g).length >= 7;
     const targets = canBlack8 ? balls.filter(b => b.id === 8) : mine;
     const cands = [];
+    const variants = level >= 3 ? SPIN_VARIANTS : [SPIN_VARIANTS[0]];
     for (const t of targets) {
       P.POCKETS.forEach((pk, pIdx) => {
         const { angle, ghost } = aimAt(cue, t, pk);
@@ -55,12 +83,20 @@
         if (!clearPath(t, pk, balls, [t.id])) return;
         const dist = Math.hypot(t.x - pk.x, t.y - pk.y);   // 目标球到袋口距离（排序用）
         for (const power of [0.35, 0.6, 0.9]) {
-          cands.push({ angle, power, spinX: 0, spinY: 0, targetId: t.id, pocketIdx: pIdx, ghost, dist });
+          for (const spin of variants) {
+            cands.push({ angle, power, spinX: spin.spinX, spinY: spin.spinY,
+              targetId: t.id, pocketIdx: pIdx, ghost, dist });
+          }
         }
       });
     }
-    /* 距离袋口越近排越前，截断到 MAX_CANDS */
-    cands.sort((a, b) => a.dist - b.dist);
+    /* 先保留每个袋口的无旋转基准杆，再按袋口距离加入旋转变体；这样高级策略扩展不会
+     * 把清晰进球挤出评分窗口。候选总量仍由 MAX_CANDS 限制。 */
+    cands.sort((a, b) => ((a.spinX || a.spinY) ? 1 : 0) - ((b.spinX || b.spinY) ? 1 : 0) || a.dist - b.dist);
+    if (level >= 4) {
+      const safety = safetyCandidates(state, rs, who, level);
+      return safety.concat(cands.slice(0, Math.max(0, MAX_CANDS - safety.length)));
+    }
     return cands.slice(0, MAX_CANDS);
   }
 
@@ -69,8 +105,10 @@
   const POW_ERR = { 1: 0.20, 2: 0.12, 3: 0.08, 4: 0.05, 5: 0.03 };
 
   /* 前向模拟评分（spec 6.1）。P-3：普通候选 720 步早停（6s 物理上限，进球/走位判断足够）；
-   * 黑八终局候选不降——胜负判定必须完整模拟到停 */
-  function scoreShot(state, rs, who, c) {
+   * 黑八终局候选不降——胜负判定必须完整模拟到停。中高级还把下一杆可达性和
+   * 对手可达性纳入评分，安全杆因此能在无清晰进球时胜出。 */
+  function scoreShot(state, rs, who, c, level) {
+    level = level || 1;
     const r = P.simulate(state, c, c.targetId === 8 ? undefined : SCORE_MAX_STEPS);
     let s = 0;
     const myGroup = rs.groups[who];
@@ -83,25 +121,45 @@
     }
     if (r.events.cueBallPotted) s -= 100;                             // 母球落袋（spec 犯规 -100）
     if (r.events.firstHit === null) s -= 60;                          // 空杆犯规风险
-    /* 走位粗估：母球停点与各己方球的可达性 */
+    /* 安全杆没有进球奖励，但高级档明确保留它；轻推并改善下一局面时应胜过盲目冲袋。 */
+    if (c.safety && level >= 4) s += 18;
     const last = r.frames[r.frames.length - 1];
-    s += positional(last, state, who) * 2;
+    s += positional(last, state, rs, who) * 2;
+    if (level >= 4) s -= opponentOpportunity(last, rs, who) * (level >= 5 ? 4 : 2);
     return s;
   }
 
-  function positional(lastFrame, origState, who) {
+  function positional(lastFrame, origState, rs, who) {
     /* 简化走位分：母球停点到最近己方球有畅通路径 +，太贴库 - */
     const cue = { x: lastFrame.cue.x, y: lastFrame.cue.y };
+    const g = rs.groups[who];
     let best = -5;
     for (const b of lastFrame.balls) {
-      if (b.id === 8 || b.vx !== 0) continue;
+      if (b.id === 8 || b.vx !== 0 || (g && R.groupOf(rs, b.id) !== g)) continue;
       const d = Math.hypot(b.x - cue.x, b.y - cue.y);
       if (d < 300 || d > 1600) continue;
-      if (clearPath(cue, b, lastFrame.balls, [b.id])) best = Math.max(best, 10);   // 忽略被检测球自身（其在终点 t≈1 恒自否定）；帧球数组缺 potted 字段按非 potted 处理
+      if (clearPath(cue, b, lastFrame.balls, [b.id])) best = Math.max(best, 10);
     }
     const nearRail = cue.x < P.BALL_R * 2 || cue.y < P.BALL_R * 2 ||
                      cue.x > P.TABLE_W - P.BALL_R * 2 || cue.y > P.TABLE_H - P.BALL_R * 2;
     return best - (nearRail ? 5 : 0);
+  }
+
+  function opponentOpportunity(lastFrame, rs, who) {
+    const opp = who === 'player' ? 'ai' : 'player';
+    const g = rs.groups[opp];
+    const balls = lastFrame.balls.filter(b => b.id !== 8 && (!g || R.groupOf(rs, b.id) === g));
+    const cue = lastFrame.cue;
+    let best = 0;
+    for (const b of balls) {
+      for (const pk of P.POCKETS) {
+        if (clearPath(cue, b, lastFrame.balls, [b.id]) && clearPath(b, pk, lastFrame.balls, [b.id])) {
+          best = Math.max(best, 1);
+          break;
+        }
+      }
+    }
+    return best;
   }
 
   /* 无进球候选：安全杆——轻推最近己方球碰库（chooseShot / chooseShotAsync 共用兜底） */
@@ -125,11 +183,11 @@
 
   /* 评分选杆（同步版）：保留给 Node 测试与兼容（P-3 前先筛 20 候选，整体耗时已大幅下降） */
   function chooseShot(state, rs, who, level) {
-    const cands = enumerate(state, rs, who).slice(0, MAX_SCORE_CANDS);   // P-3 预筛：按 dist 升序取最近 20
+    const cands = enumerate(state, rs, who, level).slice(0, MAX_SCORE_CANDS);   // P-3 预筛：候选总量严格有界
     if (!cands.length) return safeShot(state, rs, who);
     let best = null, bestScore = -Infinity;
     for (const c of cands) {
-      const s = scoreShot(state, rs, who, c);
+      const s = scoreShot(state, rs, who, c, level);
       if (s > bestScore) { bestScore = s; best = c; }
     }
     return applyLevelError(best, level);
@@ -138,12 +196,12 @@
   /* 异步分片评分（P-3）：每批 5 个候选，批间 setTimeout(0) 让出主线程——AI 思考期间页面渲染不冻结。
    * 评分逻辑与 chooseShot 完全一致，仅调度方式不同 */
   async function chooseShotAsync(state, rs, who, level) {
-    const cands = enumerate(state, rs, who).slice(0, MAX_SCORE_CANDS);
+    const cands = enumerate(state, rs, who, level).slice(0, MAX_SCORE_CANDS);
     if (!cands.length) return safeShot(state, rs, who);
     let best = null, bestScore = -Infinity;
     for (let i = 0; i < cands.length; i += 5) {
       for (const c of cands.slice(i, i + 5)) {
-        const s = scoreShot(state, rs, who, c);
+        const s = scoreShot(state, rs, who, c, level);
         if (s > bestScore) { bestScore = s; best = c; }
       }
       if (i + 5 < cands.length) await new Promise(r => setTimeout(r, 0));   // 批间让出（最后一批不必）

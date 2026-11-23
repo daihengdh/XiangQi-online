@@ -51,7 +51,30 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   const shot = A.chooseShot(state, rs, 'player', 5);
   assert(shot && typeof shot.angle === 'number', '大师档能选出候选杆');
 }
-/* ---------- 5. 五档命中率梯度 ---------- */
+/* ---------- 4b. 中高级候选包含旋转变体 ---------- */
+{
+  const state = P.rackBalls();
+  state.cue = { x: 500, y: 790, vx: 0, vy: 0, sleeping: true, id: 0 };
+  state.balls = [{ id: 5, x: 1800, y: 620, vx: 0, vy: 0, sleeping: true }];
+  const rs = { phase: 'grouping', groups: { player: 'solid', ai: 'stripe' }, pottedBy: { player: [], ai: [] } };
+  const cands = A.enumerate(state, rs, 'player', 3);
+  assert(cands.some(c => c.spinX !== 0 || c.spinY !== 0), '中级枚举包含高低杆或左右塞变体');
+}
+
+/* ---------- 4c. 高级无清晰进球时包含安全杆 ---------- */
+{
+  const state = P.rackBalls();
+  state.cue = { x: 500, y: 790, vx: 0, vy: 0, sleeping: true, id: 0 };
+  /* 目标球与母球之间的挡球使所有袋口进攻通道失效，安全杆仍应有界地产生。 */
+  state.balls = [
+    { id: 5, x: 1800, y: 790, vx: 0, vy: 0, sleeping: true },
+    { id: 6, x: 900, y: 790, vx: 0, vy: 0, sleeping: true },
+  ];
+  const rs = { phase: 'grouping', groups: { player: 'solid', ai: 'stripe' }, pottedBy: { player: [], ai: [] } };
+  const cands = A.enumerate(state, rs, 'player', 4);
+  assert(cands.some(c => c.safety === true), '高级枚举在无清晰进球时包含安全杆');
+}
+
 {
   /* 固定中等难度局面：直线进球，执行 N 次统计实际进球率 */
   function hitRate(level, N) {
