@@ -328,9 +328,18 @@
   cv.addEventListener('pointercancel', cancelPoolPointer);
   cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && activePointerId === null && G && G.phase === 'aim') updateAim(e); });
   /* Older browsers without Pointer Events still receive the equivalent mouse gestures. */
-  function beginLegacyMouse(e) { if (window.PointerEvent) return; beginPoolPointer({ ...e, pointerId: 1, pointerType: 'mouse', buttons: e.buttons || 1 }); }
-  function moveLegacyMouse(e) { if (window.PointerEvent) return; movePoolPointer({ ...e, pointerId: 1, pointerType: 'mouse' }); }
-  function endLegacyMouse(e) { if (window.PointerEvent) return; endPoolPointer({ ...e, pointerId: 1, pointerType: 'mouse' }); }
+  function legacyPointer(e) {
+    return {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      pointerId: 1,
+      pointerType: 'mouse',
+      buttons: e.buttons || 1,
+    };
+  }
+  function beginLegacyMouse(e) { if (window.PointerEvent) return; beginPoolPointer(legacyPointer(e)); }
+  function moveLegacyMouse(e) { if (window.PointerEvent) return; movePoolPointer(legacyPointer(e)); }
+  function endLegacyMouse(e) { if (window.PointerEvent) return; endPoolPointer(legacyPointer(e)); }
   cv.addEventListener('mousedown', beginLegacyMouse);
   cv.addEventListener('mousemove', moveLegacyMouse);
   window.addEventListener('mouseup', endLegacyMouse);
