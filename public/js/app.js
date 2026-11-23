@@ -1513,11 +1513,11 @@
       showScene('game');
       resetGame();
     };
-    // 对局中切难度
-    document.querySelectorAll('.ai-levels button[data-lv]').forEach(btn => {
+    // 对局中切难度（scope 到 #ai-level-panel：.ai-levels 类名被桌球 #pool-level-panel 复用，全局选择器会误捕桌球档位按钮）
+    document.querySelectorAll('#ai-level-panel .ai-levels button[data-lv]').forEach(btn => {
       btn.onclick = () => {
         G.aiLevel = +btn.dataset.lv;
-        document.querySelectorAll('.ai-levels button[data-lv]').forEach(b => b.classList.toggle('sel', b === btn));
+        document.querySelectorAll('#ai-level-panel .ai-levels button[data-lv]').forEach(b => b.classList.toggle('sel', b === btn));
         $('ai-desc').textContent = LEVEL_DESC[G.aiLevel];
         updatePlayerInfo();
         SFX.S.click();
@@ -2225,12 +2225,10 @@
     }
   };
 
-  $('btn-back').onclick = () => {
-    SFX.S.click();
-    if (G.mode === 'pvp' && G.net) {
-      if (confirm('离开将放弃当前对局，确定？')) { G.net.leave(); G.netRoom = null; }
-      else return;
-    }
+  /* 拆除一局进行中的象棋对局（清理序列与原 btn-back 完全一致）：停沙盘演示、关沙盘弹窗、
+   * 回大厅态、清局势条、作废在算 AI/支招、停棋钟、清特效、收残局条。
+   * btn-back 与下拉框切换离开象棋（leaveCurrentGame 的 chess 分支）共用 */
+  function abandonChessGame() {
     sbStopDemo && sbStopDemo();
     $('dialog-sandbox') && $('dialog-sandbox').classList.remove('show');
     G.mode = 'lobby';
@@ -2239,10 +2237,93 @@
     if (G.clockTimer) clearInterval(G.clockTimer);
     FX.clear();
     $('eg-bar').classList.remove('show');
+  }
+
+  $('btn-back').onclick = () => {
+    SFX.S.click();
+    if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) {
+      PoolUI.leave();
+      $('mode-tag').textContent = '大厅';
+      updateLobbyNet();
+      renderStatsPanel();
+      return;
+    }
+    if (G.mode === 'pvp' && G.net) {
+      if (confirm('离开将放弃当前对局，确定？')) { G.net.leave(); G.netRoom = null; }
+      else return;
+    }
+    abandonChessGame();
     showScene('lobby');
     updateLobbyNet();
     renderStatsPanel();   // 回大厅刷新战绩
   };
+
+  /* ---------- 游戏切换下拉框 ----------
+   * P-5 根因（Task 14 验收：确认 accept 后场景未切换）：原生 confirm() 在 change 事件内不可靠——
+   * browser-use/Playwright 环境对未注册 handler 的原生对话框默认自动 dismiss（confirm 恒 false），
+   * 代码走了取消分支（reset select + return）→ 场景不变；键盘逐键 change + 同步原生弹窗同样脆弱。
+   * 改页内确认弹窗（DOM 按钮，真实/自动化路径确定性一致），确认后 applySwitch 走
+   * leaveCurrentGame（两分支均含 updateLobbyNet/renderStatsPanel 大厅刷新）+ 卡片组/mode-tag 更新 */
+  const gameSwitch = document.getElementById('game-switch');
+  let pendingSwitch = null;   // 确认弹窗挂起的目标（'pool'|'chess'）
+  gameSwitch.addEventListener('change', () => {
+    const want = gameSwitch.value;
+    if (want === currentSceneGame()) {
+      if (pendingSwitch !== null) { pendingSwitch = null; $('dialog-switch').classList.remove('show'); }   // 弹窗挂着又拨回原游戏：视为取消
+      return;
+    }
+    if (isInGame()) {
+      pendingSwitch = want;
+      $('switch-hint').textContent = '当前对局将丢失，确定切换到「' + (want === 'pool' ? '桌球对战' : '象棋对战') + '」？';
+      $('dialog-switch').classList.add('show');
+      return;
+    }
+    applySwitch(want);
+  });
+  function applySwitch(want) {
+    if (isInGame()) leaveCurrentGame();   // 含 pool/chess 两分支的大厅刷新（连接状态+战绩面板）
+    if (want === 'pool') {
+      document.getElementById('menu-cards-chess').style.display = 'none';
+      document.getElementById('menu-cards-pool').style.display = '';
+      document.getElementById('mode-tag').textContent = '桌球';
+    } else {
+      document.getElementById('menu-cards-chess').style.display = '';
+      document.getElementById('menu-cards-pool').style.display = 'none';
+      document.getElementById('mode-tag').textContent = '大厅';
+    }
+  }
+  $('switch-ok').onclick = () => {
+    SFX.S.click();
+    $('dialog-switch').classList.remove('show');
+    const want = pendingSwitch; pendingSwitch = null;
+    applySwitch(want);
+  };
+  $('switch-cancel').onclick = () => {
+    SFX.S.click();
+    $('dialog-switch').classList.remove('show');
+    pendingSwitch = null;
+    gameSwitch.value = currentSceneGame();   // 取消：下拉框回弹当前场景游戏
+  };
+
+  function currentSceneGame() {
+    if (document.getElementById('scene-pool').classList.contains('active')) return 'pool';
+    return 'chess';
+  }
+  function isInGame() {
+    return document.getElementById('scene-game').classList.contains('active') ||
+           document.getElementById('scene-pool').classList.contains('active');
+  }
+  function leaveCurrentGame() {
+    if (document.getElementById('scene-pool').classList.contains('active') && window.PoolUI) {
+      PoolUI.leave();   // 桌球在局：PoolUI.leave 内含渲染循环/AI 计时器/自由球监听清理
+    } else {
+      if (G.mode === 'pvp' && G.net && G.net.connected) { G.net.leave(); G.netRoom = null; }   // pvp 在线：拆连接（对齐 btn-back）
+      abandonChessGame();   // 象棋在局：走与 btn-back 相同的拆除序列
+      showScene('lobby');
+    }
+    updateLobbyNet();     // 回大厅刷新连接状态（对齐 btn-back）
+    renderStatsPanel();   // 回大厅刷新战绩（对齐 btn-back）
+  }
 
   let soundOn = true;   // 音效开关状态（audio.js 未暴露查询，用本地变量记录；原文本匹配法永远判 false 导致切不了静音）
   $('btn-sound').onclick = () => {
@@ -2281,7 +2362,8 @@
       $('stat-pve').textContent = '暂无对局';
       $('stat-pvp').textContent = '暂无对局';
       $('stat-eg').textContent = '未开始';
-      ['stat-pve-rate', 'stat-pvp-rate', 'stat-eg-rate'].forEach(id => $(id).textContent = '—');
+      $('stat-pool').textContent = '暂无对局';
+      ['stat-pve-rate', 'stat-pvp-rate', 'stat-eg-rate', 'stat-pool-rate'].forEach(id => $(id).textContent = '—');
       return;
     }
     $('stat-pve').textContent = s.pve.win + '胜' + s.pve.lose + '负';
@@ -2291,6 +2373,13 @@
     const cleared = s.endgame.cleared.length;
     $('stat-eg').textContent = '通过 ' + cleared + '/10 关';
     $('stat-eg-rate').textContent = s.endgame.total ? s.endgame.rate + '% 成功率' : '—';
+    /* 桌球战绩（Task 13） */
+    const poolEl = document.getElementById('stat-pool');
+    if (poolEl && s && s.pool) {
+      poolEl.textContent = `${s.pool.win}胜${s.pool.lose}负`;
+      const rateEl = document.getElementById('stat-pool-rate');
+      if (rateEl) rateEl.textContent = s.pool.total ? `胜率 ${s.pool.rate}%` : '—';
+    }
   }
 
   /* ---------- 大厅登录 / 注册（输昵称即可，首次自动注册） ---------- */
