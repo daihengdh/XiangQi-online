@@ -24,7 +24,7 @@
    * ≤900px 时侧栏换行到下方不再占位，只留场景 padding 28 + flex gap 14 ≈ 42） */
   function sidebarReserve() {
     if (window.innerWidth <= 900) return 42;
-    return (window.innerWidth <= 1100 ? 300 : 340) + 42;
+    return 340 + 42;
   }
   function fitCanvas() {
     const cv = $('pool-board');
@@ -100,8 +100,26 @@
     }
     /* 瞄准辅助线（phase==='aim' 或 'pull' 且轮到玩家） */
     if ((G.phase === 'aim' || G.phase === 'pull') && G.rs.turn === 'player' && !G.state.cue.potted) {
+      drawCueStick(ctx);
       drawAimGuide(ctx);
     }
+  }
+
+  function drawCueStick(ctx) {
+    const cue = G.state.cue;
+    const dir = { x: Math.cos(G.angle), y: Math.sin(G.angle) };
+    const back = G.phase === 'pull' ? Math.min(360, G.pullBack || 0) : 70;
+    const tail = { x: cue.x - dir.x * (P.BALL_R + back + 170), y: cue.y - dir.y * (P.BALL_R + back + 170) };
+    const butt = { x: tail.x - dir.x * 55, y: tail.y - dir.y * 55 };
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#d8a45e';
+    ctx.lineWidth = 18;
+    ctx.beginPath(); ctx.moveTo(butt.x, butt.y); ctx.lineTo(tail.x, tail.y); ctx.stroke();
+    ctx.strokeStyle = '#f4dfb3';
+    ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(cue.x - dir.x * (P.BALL_R + 3), cue.y - dir.y * (P.BALL_R + 3)); ctx.stroke();
+    ctx.restore();
   }
 
   function drawAimGuide(ctx) {
@@ -190,6 +208,8 @@
       phase: 'aim',   // aim → pull → rolling → ai-thinking / ball-in-hand → over
       angle: 0,
       power: 0,
+      pullStart: null,
+      pullBack: 0,
       spin: { x: 0, y: 0 },
       mouse: null,
       onShotDone: null,   // 接规则流转（下方赋值 onShotDone）
@@ -264,7 +284,6 @@
   /* ---------- Pointer Events 交互：瞄准、拉杆、自由球统一走 pointer capture；鼠标浏览器也由 PointerEvent 覆盖 ---------- */
   const cv = $('pool-board');
   let activePointerId = null;
-  let pullStart = null;
 
   function pointerButtons(e) { return e.pointerType === 'mouse' ? e.buttons : 1; }
   function pointFor(e) { return toLogic(e); }
@@ -274,18 +293,25 @@
     G.angle = Math.atan2(m.y - G.state.cue.y, m.x - G.state.cue.x);
   }
   function updatePull(e) {
-    if (!G || G.phase !== 'pull' || G.rs.turn !== 'player' || !pointerButtons(e)) return;
+    if (!G || G.phase !== 'pull' || G.rs.turn !== 'player') return;
     const m = pointFor(e);
-    const dx = m.x - G.state.cue.x, dy = m.y - G.state.cue.y;
-    const back = -(dx * Math.cos(G.angle) + dy * Math.sin(G.angle));
+    const start = G.pullStart || G.state.cue;
+    const dx = m.x - start.x, dy = m.y - start.y;
+    const back = Math.hypot(dx, dy);
     G.power = Math.min(1, Math.max(0, back / 300));
+    G.pullBack = back;
     updatePowerBar(G.power);
+  }
+  function resetPull() {
+    if (G) G.pullBack = 0;
+    if (G) G.pullStart = null;
   }
   function finishPull() {
     if (!G || G.phase !== 'pull' || G.rs.turn !== 'player') return;
     const power = G.power || 0;
-    if (power < 0.05) { G.phase = 'aim'; updatePowerBar(0); return; }
+    if (power < 0.05) { G.phase = 'aim'; resetPull(); updatePowerBar(0); return; }
     const shot = { angle: G.angle, power, spinX: (G.spin || {}).x || 0, spinY: (G.spin || {}).y || 0 };
+    resetPull();
     activePointerId = null;
     fireShot(shot, 'player');
   }
@@ -299,7 +325,9 @@
     }
     if (G.phase === 'aim') {
       updateAim(e);
-      G.phase = 'pull'; G.power = 0; pullStart = pointFor(e);
+      G.phase = 'pull';
+      G.pullStart = pointFor(e);
+      G.pullBack = 0;
       updatePowerBar(0);
     }
   }
@@ -318,7 +346,7 @@
   }
   function cancelPoolPointer(e) {
     if (activePointerId !== null && e.pointerId !== activePointerId) return;
-    if (G && G.phase === 'pull') { G.phase = 'aim'; G.power = 0; updatePowerBar(0); }
+    if (G && G.phase === 'pull') { G.phase = 'aim'; resetPull(); updatePowerBar(0); }
     if (cv.releasePointerCapture && cv.hasPointerCapture && cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
     activePointerId = null;
   }
@@ -372,16 +400,25 @@
 
   function playFrames(frames, owner, done) {
     let i = 0;
+    let sawPotted = false;
     const timer = setInterval(() => {
-      if (G !== owner) { clearInterval(timer); return; }   // 播放中离开（G 置空）或新一局重入（G 换实例）：终止，不回写不结算
+      if (G !== owner) { clearInterval(timer); return; }
       const f = frames[i++];
       if (!f) { clearInterval(timer); done(); return; }
       G.state.cue.x = f.cue.x; G.state.cue.y = f.cue.y;
+      G.state.cue.potted = !!f.cue.potted;
       for (const fb of f.balls) {
         const b = G.state.balls.find(x => x.id === fb.id);
-        if (b) { b.x = fb.x; b.y = fb.y; }
+        if (!b) continue;
+        b.potted = !!fb.potted;
+        if (!b.potted) { b.x = fb.x; b.y = fb.y; }
       }
-    }, 25);   // 40fps 播 frames（FRAME_EVERY=3 → 物理 120Hz/3=40Hz 帧率，天然同步）
+      if (!sawPotted && (G.state.cue.potted || G.state.balls.some(b => b.potted))) {
+        sawPotted = true;
+        // 入袋后只保留短暂收尾，避免把已看见的进袋拖成整段长动画。
+        i = Math.max(i, frames.length - 12);
+      }
+    }, 25);
   }
 
   /* syncFromSim：simulate 末帧快照只含 id/x/y（无 potted 字段）→

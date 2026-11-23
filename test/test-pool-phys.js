@@ -207,6 +207,8 @@ function near(a, b, tol, msg) { assert(Math.abs(a - b) <= tol, `${msg}（期望�
   assert(r.events.railContact === true, '碰库 railContact=true');
   assert(Array.isArray(r.events.potted) && r.events.potted.length === 0, 'potted 为数组');
   assert(r.frames.length > 10, 'frames 有插值帧');
+  assert(Object.prototype.hasOwnProperty.call(r.frames[0].cue, 'potted'), '帧快照包含母球 potted 状态');
+  assert(r.frames[0].balls.every(b => Object.prototype.hasOwnProperty.call(b, 'potted')), '帧快照包含目标球 potted 状态');
 }
 
 /* ---------- 8. 塞：spinX 库边出射角偏折（对照） ---------- */

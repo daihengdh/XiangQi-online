@@ -295,9 +295,9 @@
   }
 
   function snapshot(s) {
-    // cue 带上 vx/vy：末帧母球速度供旋转现象断言与走位评估消费（brief 快照只含 xy，测试读 last.cue.vx）
-    return { cue: { x: s.cue.x, y: s.cue.y, vx: s.cue.vx, vy: s.cue.vy },
-             balls: s.balls.map(b => ({ id: b.id, x: b.x, y: b.y, vx: b.vx, vy: b.vy })) };
+    // cue 和目标球都保留 potted 状态，让 UI 能在播放中即时隐藏入袋球
+    return { cue: { x: s.cue.x, y: s.cue.y, vx: s.cue.vx, vy: s.cue.vy, potted: !!s.cue.potted },
+             balls: s.balls.map(b => ({ id: b.id, x: b.x, y: b.y, vx: b.vx, vy: b.vy, potted: !!b.potted })) };
   }
 
   return { TABLE_W, TABLE_H, BALL_R, DT, FRICTION, STOP_V, V_MAX,

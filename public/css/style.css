@@ -868,12 +868,27 @@ body {
 }
 
 /* ---------- 桌球对局页 ---------- */
-/* 显隐沿用 .scene/.active（#scene-pool 若直接写 display:flex，id 特异度会压过 .scene 的 display:none，
- * 未激活时也常显——布局参数放基规则、display 只在 .active 给出） */
-#scene-pool { gap: 14px; padding: 14px; align-items: flex-start; }
+/* 显隐沿用 .scene/.active；桌球单独使用紧凑的双色控制栏 */
+#scene-pool {
+  gap: 18px; padding: 18px 22px; align-items: flex-start;
+  justify-content: center; max-width: 1760px; margin: 0 auto;
+  box-sizing: border-box;
+}
 #scene-pool.active { display: flex; }
+#pool-wrap { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-end; }
+#pool-scale { border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.5); }
 #pool-board { background: #0b5e2a; border-radius: 12px; display: block; touch-action: none; }
-#pool-spin-canvas { touch-action: none; }
+#pool-side {
+  width: 320px; flex: 0 0 320px; gap: 10px; min-width: 0;
+}
+#pool-side .panel { padding: 11px 13px; border-radius: 11px; }
+#pool-side .player-card { min-height: 48px; }
+#pool-side #pool-level-panel h3 { margin: 0 0 7px; }
+#pool-side .ai-levels { gap: 5px; flex-wrap: wrap; }
+#pool-side .ai-levels .lv2row { gap: 5px; }
+#pool-side .ai-levels button { min-height: 36px; padding: 7px 4px; font-size: 13px; }
+#pool-side .pool-status { margin: 0; font-size: 13px; background: rgba(34,24,13,.82); border: 1px solid rgba(212,160,23,.25); }
+#pool-side .actions button { min-height: 40px; }
 .power-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .power-bar { flex: 1; height: 14px; background: rgba(0,0,0,.3); border-radius: 7px; overflow: hidden; }
 #pool-power-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#7ec850,#e8b93c,#d43b2e); }
@@ -882,9 +897,13 @@ body {
 #pool-spin-popup .spin-tip { font-size: 12px; color: #c9b98f; margin-top: 6px; }
 #pool-cue-panel { position: relative; }
 
-/* ---------- 桌球窄屏适配（P-1：≤900px 侧栏换行到球桌下方，与 scene-game 一致；
- * 球桌宽度由 pool-ui.js fitCanvas 动态 SCALE + fitPoolScale transform 兜底负责） ---------- */
+/* ---------- 桌球窄屏适配 ---------- */
 @media (max-width: 900px) {
-  #scene-pool { flex-direction: column; align-items: center; }
-  #pool-side { width: 100%; max-width: 620px; box-sizing: border-box; }
+  #scene-pool { flex-direction: column; align-items: center; padding: 12px 10px; gap: 12px; }
+  #pool-wrap { width: 100%; justify-content: center; }
+  #pool-side { width: min(100%, 620px); max-width: 620px; flex: 0 1 auto; }
+}
+@media (min-width: 901px) and (max-width: 1280px) {
+  #scene-pool { gap: 12px; padding-left: 12px; padding-right: 12px; }
+  #pool-side { width: 300px; flex-basis: 300px; }
 }
