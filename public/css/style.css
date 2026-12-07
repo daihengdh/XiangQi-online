@@ -210,8 +210,8 @@ body {
 .chat-col { width: 268px; flex: 0 0 268px; align-self: stretch; display: flex; }
 .chat-col #chat-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .chat-col #chat-log { flex: 1; height: auto; min-height: 120px; max-height: none; overflow-y: auto; }
-/* 人机/残局/线下模式聊天面板 display:none 时整列收起，避免留空列 */
-.chat-col:has(#chat-panel[style*="display:none"]) { display: none; }
+/* 人机/残局/线下模式整列收起（app.js 的 setChatVisible 同步切换 off 类），避免留空列 */
+.chat-col.off { display: none; }
 
 #chat-log .who { font-weight: 700; }
 #chat-log .who.red { color: var(--red); }
@@ -761,7 +761,7 @@ body {
   .side { width: 100%; max-width: 620px; }
   /* 窄屏列顺序：棋盘 → 聊天 → 右侧工具面板 */
   #board-col { order: 1; }
-  .chat-col { order: 2; width: 100%; flex: auto; max-width: 620px; }
+  .chat-col { order: 2; width: 100%; flex: auto; max-width: 620px; align-self: center; }
   #scene-game .side { order: 3; }
   /* 单列时聊天记录固定高度内部滚动，避免消息把输入框越推越远 */
   .chat-col #chat-log { flex: none; height: 130px; max-height: 130px; }

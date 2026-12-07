@@ -66,6 +66,12 @@
     $('mode-tag').textContent = name === 'lobby' ? '大厅' : (G.mode === 'pve' ? '人机对战' : G.mode === 'endgame' ? '残局闯关' : G.mode === 'offline' ? '线下对战' : '局域网联机');
   }
 
+  /* 联机聊天列：面板显隐时同步整列（非联机模式整列收起，不占宽度/列间距） */
+  function setChatVisible(show) {
+    $('chat-panel').style.display = show ? '' : 'none';
+    $('chat-col').classList.toggle('off', !show);
+  }
+
   function fmtClock(ms) {
     const s = Math.max(0, Math.ceil(ms / 1000));
     return String((s / 60) | 0).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
@@ -526,7 +532,7 @@
     ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
     $('ai-level-panel').style.display = 'none';
     $('net-panel').style.display = 'none';
-    $('chat-panel').style.display = 'none';
+    setChatVisible(false);
     $('offline-panel').style.display = '';
     $('eg-bar').classList.remove('show');
     $('btn-draw').style.display = 'none';
@@ -1508,7 +1514,7 @@
       $('ai-level-panel').style.display = '';
       $('offline-panel').style.display = 'none';
       $('net-panel').style.display = 'none';
-      $('chat-panel').style.display = 'none';
+      setChatVisible(false);
       $('confirm-bar').style.display = 'none !important';
       document.querySelectorAll('#confirm-bar').forEach(e => e.classList.remove('show'));
       $('btn-draw').style.display = 'none';
@@ -1592,7 +1598,7 @@
     $('ai-level-panel').style.display = '';
     $('offline-panel').style.display = 'none';
     $('net-panel').style.display = 'none';
-    $('chat-panel').style.display = 'none';
+    setChatVisible(false);
     $('btn-draw').style.display = 'none';
     $('btn-resign').style.display = '';
     $('eg-bar').classList.add('show');    $('eg-bar-title').textContent = '第' + lv.id + '关 · ' + lv.name + '（' + lv.diff + '）';
@@ -1679,7 +1685,7 @@
     $('ai-level-panel').style.display = 'none';
     $('offline-panel').style.display = 'none';
     $('net-panel').style.display = '';
-    $('chat-panel').style.display = '';
+    setChatVisible(true);
     $('btn-draw').style.display = '';
     $('btn-resign').style.display = '';
     showScene('game');
@@ -1972,7 +1978,7 @@
         $('ai-level-panel').style.display = 'none';
         $('offline-panel').style.display = 'none';
         $('net-panel').style.display = '';
-        $('chat-panel').style.display = '';
+        setChatVisible(true);
         $('btn-draw').style.display = '';
         $('btn-resign').style.display = '';
         showScene('game');
