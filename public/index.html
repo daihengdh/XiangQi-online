@@ -99,6 +99,24 @@
 
   <!-- 对局页（人机与联机共用） -->
   <div class="scene" id="scene-game">
+    <!-- 联机聊天列（对局左侧，窄屏移到棋盘下方） -->
+    <div class="chat-col" id="chat-col">
+      <div class="panel" id="chat-panel" style="display:none">
+        <div class="panel-title">畅聊</div>
+        <div id="chat-log"></div>
+        <div class="emoji-bar" id="emoji-bar"></div>
+        <div class="chat-box">
+          <input id="chat-input" maxlength="100" placeholder="说点什么…">
+          <button id="chat-send">发送</button>
+        </div>
+        <div class="action-bar" id="action-bar">
+          <button data-act="water">💦 泼水</button>
+          <button data-act="tomato">🍅 番茄</button>
+          <button data-act="egg">🥚 鸡蛋</button>
+        </div>
+      </div>
+    </div>
+
     <div id="board-col">
       <!-- 对方信息 -->
       <div class="panel player-card" id="opp-card">
@@ -219,16 +237,6 @@
           <button id="btn-draw">🤝 求和</button>
           <button id="btn-hint" class="hint">💡 支招</button>
           <button id="btn-sandbox">⚔ 沙盘推演</button>
-        </div>
-      </div>
-
-      <!-- 聊天（联机） -->
-      <div class="panel" id="chat-panel" style="display:none">
-        <div class="panel-title">畅聊</div>
-        <div id="chat-log"></div>
-        <div class="chat-box" style="margin-top:8px">
-          <input id="chat-input" maxlength="100" placeholder="说点什么…">
-          <button id="chat-send">发送</button>
         </div>
       </div>
     </div>
