@@ -392,7 +392,7 @@
     bindEvents() {
       const getXY = (e) => {
         const rect = this.canvas.getBoundingClientRect();
-        const scale = 1;  // CSS 尺寸 = 逻辑尺寸
+        // 按缩放后的实际 rect 归一化到 604×668 逻辑坐标，transform 缩放下点击仍准确
         return { x: (e.clientX - rect.left) / (rect.width / 604), y: (e.clientY - rect.top) / (rect.height / 668) };
       };
       this.canvas.addEventListener('click', (e) => {

@@ -1833,6 +1833,7 @@
     $('me-name').textContent = (G.myName || '你') + (myRed ? '（红）' : '（黑）');
     $('opp-name').textContent = oppName ? oppName + (myRed ? '（黑）' : '（红）') : '等待对手…';
     $('opp-sub').textContent = msg.status === 'waiting' ? '等待对手加入' : (msg.black && msg.red ? '在线对弈中' : '对手掉线…');
+    if (msg.status !== 'over') $('me-sub').textContent = '执' + (myRed ? '红先行' : '黑后行');
     if (msg.room) {
       G.netRoom = msg.room;
       try { localStorage.setItem('xq-room', msg.room); } catch (e) {}

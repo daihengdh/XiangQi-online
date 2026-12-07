@@ -6,7 +6,9 @@
   'use strict';
 
   const layer = () => document.getElementById('fx-layer');
-  const boardHost = () => document.getElementById('board-wrap');
+  /* 棋盘覆盖特效挂在缩放层内：#board-scale 会随矮屏/窄屏 transform 缩放，
+     604×668 逻辑坐标才能跟棋盘对齐（回退 #board-wrap 兼容旧结构） */
+  const boardHost = () => document.getElementById('board-scale') || document.getElementById('board-wrap');
 
   function clear() {
     const l = layer();
