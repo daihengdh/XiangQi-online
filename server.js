@@ -426,8 +426,8 @@ function roomSnapshot(room) {
     fen: XQ.toFEN(room.st),
     turn: room.st.turn,
     moveCount: room.moveList.length,
-    red: { id: room.red ? room.red.id : null, name: room.red ? room.red.name : null, online: !!room.redConn },
-    black: { id: room.black ? room.black.id : null, name: room.black ? room.black.name : null, online: !!room.blackConn },
+    red: { id: room.red ? room.red.id : null, name: room.red ? room.red.name : null, avatar: room.red ? (room.red.avatar || '🧑') : null, online: !!room.redConn },
+    black: { id: room.black ? room.black.id : null, name: room.black ? room.black.name : null, avatar: room.black ? (room.black.avatar || '🧑') : null, online: !!room.blackConn },
     clocks: { red: room.clockRed, black: room.clockBlack },
     status: room.status,           // waiting | readying | playing | over
     ready: room.ready || null,
@@ -494,7 +494,7 @@ function startGame(room, swapSides) {
   room.turnStart = Date.now();
   // 联机红先。开局随机换边由创建者决定是否开启；默认随机
   room.clockRed = BASE_TIME; room.clockBlack = BASE_TIME;
-  broadcast(room, { t: 'start', fen: XQ.toFEN(room.st), red: room.red.name, black: room.black.name, redId: room.red.id, blackId: room.black.id, clocks: { red: room.clockRed, black: room.clockBlack } });
+  broadcast(room, { t: 'start', fen: XQ.toFEN(room.st), red: room.red.name, black: room.black.name, redId: room.red.id, blackId: room.black.id, redAvatar: room.red.avatar || '🧑', blackAvatar: room.black.avatar || '🧑', clocks: { red: room.clockRed, black: room.clockBlack } });
   console.log(`[房间 ${room.id}] 对局开始：${room.red.name}(红) vs ${room.black.name}(黑)`);
   scheduleAiMove(room);
 }
@@ -630,7 +630,8 @@ function route(conn, raw) {
       if (idErr) { conn.send(JSON.stringify({ t: 'error', error: idErr })); break; }
       const name = String(msg.name || '玩家').slice(0, 20);
       const room = createRoom(name);
-      const player = { id: newPlayerId(), name };
+      const avatar = pickAvatar((userStore.get(name) || {}).avatar);
+      const player = { id: newPlayerId(), name, avatar };
       // 等待第二个玩家：创建者持红
       room.red = player;
       room.redConn = conn;
@@ -667,7 +668,8 @@ function route(conn, raw) {
       const idErr = identityError(msg);
       if (idErr) { conn.send(JSON.stringify({ t: 'error', error: idErr })); break; }
       const name = String(msg.name || '玩家').slice(0, 20);
-      const player = { id: newPlayerId(), name };
+      const avatar = pickAvatar((userStore.get(name) || {}).avatar);
+      const player = { id: newPlayerId(), name, avatar };
       if (!room.red) { room.red = player; room.redConn = conn; }
       else { room.black = player; room.blackConn = conn; }
       conn.playerId = player.id;

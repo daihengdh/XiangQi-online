@@ -23,6 +23,8 @@
     netRoom: null,
     myName: localStorage.getItem('xq-name') || '',
     avatar: localStorage.getItem('xq-avatar') || '',   // 头像 emoji（未登录/老用户为空，渲染时兜底 🧑）
+    myAvatar: localStorage.getItem('xq-avatar') || '', // 联机我的头像 emoji
+    oppAvatar: '',          // 联机对方头像 emoji
     thinkToken: 0,          // 作废中的 AI 计算
     suggestToken: 0,        // 作废中的线下支招计算
     pendingConfirm: null,   // 'draw' | 'undo'
@@ -73,9 +75,10 @@
     // 我在下方：显示我的执子
     const myRed = G.mySeat === 1;
     $('me-card').className = 'panel player-card ' + (myRed ? 'red' : 'black');
-    $('me-avatar').textContent = myRed ? '帅' : '将';
     $('opp-card').className = 'panel player-card ' + (myRed ? 'black' : 'red');
-    $('opp-avatar').textContent = myRed ? '将' : '帅';
+    const pvp = G.mode === 'pvp';
+    $('me-avatar').textContent = pvp ? (G.myAvatar || '🧑') : (myRed ? '帅' : '将');
+    $('opp-avatar').textContent = pvp ? (G.oppAvatar || '🧑') : (myRed ? '将' : '帅');
   }
 
   function updatePlayerInfo() {
@@ -1727,6 +1730,9 @@
     if (msg.red && msg.red.id === myId) seat = 1;
     if (msg.black && msg.black.id === myId) seat = -1;
     if (seat) G.mySeat = seat;
+    const myRed2 = G.mySeat === 1;
+    G.myAvatar = (myRed2 ? (msg.red && msg.red.avatar) : (msg.black && msg.black.avatar)) || G.myAvatar || '🧑';
+    G.oppAvatar = (myRed2 ? (msg.black && msg.black.avatar) : (msg.red && msg.red.avatar)) || '🧑';
     setPlayerCards();
     // 名牌
     const myRed = G.mySeat === 1;
@@ -1823,6 +1829,8 @@
         if (m.redId === net.myId) G.mySeat = 1;
         else if (m.blackId === net.myId) G.mySeat = -1;
       }
+      G.myAvatar = (G.mySeat === 1 ? m.redAvatar : m.blackAvatar) || G.myAvatar || '🧑';
+      G.oppAvatar = (G.mySeat === 1 ? m.blackAvatar : m.redAvatar) || '🧑';
       setPlayerCards();
       const myRed = G.mySeat === 1;
       $('me-name').textContent = (G.myName || '你') + (myRed ? '（红）' : '（黑）');
@@ -2500,6 +2508,7 @@
     G.myName = j.name;
     G.loggedIn = true;
     G.avatar = j.avatar || '🧑';
+    G.myAvatar = G.avatar;
     localStorage.setItem('xq-avatar', G.avatar);
     localStorage.setItem('xq-name', j.name);
     localStorage.setItem('xq-token', j.token);

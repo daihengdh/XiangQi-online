@@ -126,6 +126,10 @@ body {
   padding: 18px 24px;
 }
 #board-wrap { position: relative; align-self: center; }
+/* 棋盘纵列：对方卡在棋盘上方、自己在下方 */
+#board-col { display: flex; flex-direction: column; align-items: center; gap: 8px; flex-shrink: 0; }
+#board-col .player-card { width: 608px; max-width: 92vw; }
+#board-col .player-card .avatar { width: 44px; height: 44px; font-size: 26px; }
 
 #board { display: block; border-radius: 8px; box-shadow: 0 18px 50px rgba(0,0,0,.55); cursor: pointer; }
 

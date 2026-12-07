@@ -99,24 +99,7 @@
 
   <!-- 对局页（人机与联机共用） -->
   <div class="scene" id="scene-game">
-    <div id="board-wrap">
-      <div id="board-scale">
-        <canvas id="board"></canvas>
-        <div id="evalbar" style="display:none">
-          <div id="evalbar-red"></div>
-        </div>
-      </div>
-      <div id="evalbar-tag" style="display:none">黑 50%</div>
-      <div id="evalbar-tag2" style="display:none">红 50%</div>
-    </div>
-
-    <div class="side">
-      <!-- 残局关卡提示条 -->
-      <div class="eg-bar" id="eg-bar">
-        <div class="eg-bar-title" id="eg-bar-title">残局</div>
-        <div class="eg-bar-tip" id="eg-bar-tip">提示</div>
-      </div>
-
+    <div id="board-col">
       <!-- 对方信息 -->
       <div class="panel player-card" id="opp-card">
         <div class="avatar" id="opp-avatar">将</div>
@@ -125,6 +108,35 @@
           <div class="sub" id="opp-sub"></div>
         </div>
         <div class="clock" id="opp-clock">15:00</div>
+      </div>
+
+      <div id="board-wrap">
+        <div id="board-scale">
+          <canvas id="board"></canvas>
+          <div id="evalbar" style="display:none">
+            <div id="evalbar-red"></div>
+          </div>
+        </div>
+        <div id="evalbar-tag" style="display:none">黑 50%</div>
+        <div id="evalbar-tag2" style="display:none">红 50%</div>
+      </div>
+
+      <!-- 我方信息 -->
+      <div class="panel player-card red" id="me-card">
+        <div class="avatar" id="me-avatar">帅</div>
+        <div class="info">
+          <div class="name" id="me-name">你</div>
+          <div class="sub" id="me-sub"></div>
+        </div>
+        <div class="clock" id="me-clock">15:00</div>
+      </div>
+    </div>
+
+    <div class="side">
+      <!-- 残局关卡提示条 -->
+      <div class="eg-bar" id="eg-bar">
+        <div class="eg-bar-title" id="eg-bar-title">残局</div>
+        <div class="eg-bar-tip" id="eg-bar-tip">提示</div>
       </div>
 
       <!-- 人机：难度面板（联机时隐藏） -->
@@ -218,16 +230,6 @@
           <input id="chat-input" maxlength="100" placeholder="说点什么…">
           <button id="chat-send">发送</button>
         </div>
-      </div>
-
-      <!-- 我方信息 -->
-      <div class="panel player-card red" id="me-card">
-        <div class="avatar" id="me-avatar">帅</div>
-        <div class="info">
-          <div class="name" id="me-name">你</div>
-          <div class="sub" id="me-sub"></div>
-        </div>
-        <div class="clock" id="me-clock">15:00</div>
       </div>
     </div>
   </div>
