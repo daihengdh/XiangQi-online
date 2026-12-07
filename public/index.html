@@ -87,6 +87,11 @@
         </div>
       </div>
     </div>
+    <!-- 我的对局（暂停保存，7 天内可恢复） -->
+    <div class="my-games-panel" id="my-games-panel" style="display:none">
+      <div class="stats-title">⏸ 我的对局（暂停保存）</div>
+      <div id="my-games-list"></div>
+    </div>
     <div class="lobby-net-tip">服务器地址：<span id="lobby-server-addr"></span> · 状态：<span id="lobby-net-state" class="net-status">检测中…</span></div>
     <div class="lobby-name-row">
       <label style="line-height:38px">用户：</label>
@@ -235,6 +240,7 @@
           <button id="btn-restart">🔄 新一局</button>
           <button id="btn-resign" class="danger">🏳 认输</button>
           <button id="btn-draw">🤝 求和</button>
+          <button id="btn-pause" style="display:none">⏸ 暂停</button>
           <button id="btn-hint" class="hint">💡 支招</button>
           <button id="btn-sandbox">⚔ 沙盘推演</button>
         </div>

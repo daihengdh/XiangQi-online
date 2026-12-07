@@ -115,6 +115,11 @@
     drawAccept(accept) { this.send({ t: 'draw', accept: !!accept }); }
     undoOffer() { this.send({ t: 'undo' }); }
     undoAccept(accept) { this.send({ t: 'undo', accept: !!accept }); }
+    /* 暂停保存 / 恢复暂停对局 */
+    pauseOffer() { this.send({ t: 'pause' }); }
+    pauseAccept() { this.send({ t: 'pause-accept' }); }
+    pauseDecline() { this.send({ t: 'pause-decline' }); }
+    resumeRoom(room, name) { this.send({ t: 'resume-room', room, name }); }
     leave() { this.left = true; this.room = null; this.send({ t: 'leave' }); }
   }
 

@@ -114,6 +114,29 @@ body {
 .stats-k { font-size: 12.5px; color: #b99c68; margin-bottom: 4px; letter-spacing: 1px; }
 .stats-v b { font-size: 16px; color: #f0e0b8; font-weight: 600; }
 .stats-rate { margin-left: 8px; font-size: 13px; color: #7fd67f; }
+
+/* 大厅「我的对局」：暂停保存的棋局列表 */
+.my-games-panel {
+  min-width: 560px;
+  background: rgba(244, 231, 205, .1);
+  border: 1px solid rgba(212, 160, 23, .35);
+  border-radius: 14px;
+  padding: 12px 18px;
+}
+.my-game-item {
+  display: flex; align-items: center; gap: 14px; padding: 8px 4px;
+  border-bottom: 1px solid rgba(212, 160, 23, .18);
+  color: #f0e0b8; font-size: 14px;
+}
+.my-game-item:last-child { border-bottom: none; }
+.my-game-item .mg-vs { flex: 1; }
+.my-game-item .mg-vs b { color: #e8c96a; font-weight: 600; margin: 0 4px; }
+.my-game-item .mg-meta { color: #b99c68; font-size: 12.5px; white-space: nowrap; }
+.my-game-item .mg-enter {
+  font: inherit; font-size: 13.5px; padding: 6px 16px; border-radius: 8px; cursor: pointer;
+  background: linear-gradient(180deg, #2e8b57, #1d6b3f); color: #fff; border: 1px solid #57b57a;
+}
+.my-game-item .mg-enter:hover { filter: brightness(1.15); }
 .lobby-name-row { display: flex; gap: 10px; align-items: center; }
 .lobby-name-row input {
   font: inherit; padding: 8px 12px; border-radius: 8px;
@@ -798,6 +821,9 @@ body {
   .side, .side * { box-sizing: border-box; }
   #scene-game { padding: 10px 12px; }
   .stats-panel { min-width: 0; width: 100%; }
+  .my-games-panel { min-width: 0; width: 100%; }
+  .my-game-item { flex-wrap: wrap; gap: 6px 12px; }
+  .my-game-item .mg-vs { flex: 1 1 100%; }
   .player-card .name { font-size: 14px; }
   .side, .side * { box-sizing: border-box; }   /* 修正窄屏下面板内边距导致的溢出 */
   #board-wrap { align-self: center; }

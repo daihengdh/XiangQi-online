@@ -27,10 +27,12 @@
     oppAvatar: '',          // 联机对方头像 emoji
     thinkToken: 0,          // 作废中的 AI 计算
     suggestToken: 0,        // 作废中的线下支招计算
-    pendingConfirm: null,   // 'draw' | 'undo'
+    pendingConfirm: null,   // 'draw' | 'undo' | 'pause'
     clocks: { red: 900000, black: 900000 },
     clockTimer: null,
     clockWarned: false,
+    roomStatus: 'lobby',    // 联机房间状态：waiting | readying | playing | over
+    resumingRoom: false,    // 当前是「暂停恢复」房（准备按钮文案改成「继续对局」）
   };
 
   const board = new Board($('board'));
@@ -63,7 +65,10 @@
     setTimeout(fitBoard, 0);
     /* 联机模式不显示「支招」按钮（支招走 H 快捷键，见 pvpHint；其他模式保留按钮） */
     $('btn-hint').style.display = (name === 'game' && G.mode === 'pvp') ? 'none' : '';
+    /* 「暂停」只在联机对局里出现（人机/线下/残局没有可恢复的对手） */
+    $('btn-pause').style.display = (name === 'game' && G.mode === 'pvp') ? '' : 'none';
     $('mode-tag').textContent = name === 'lobby' ? '大厅' : (G.mode === 'pve' ? '人机对战' : G.mode === 'endgame' ? '残局闯关' : G.mode === 'offline' ? '线下对战' : '局域网联机');
+    if (name === 'lobby') renderMyGames();
   }
 
   /* 联机聊天列：面板显隐时同步整列（非联机模式整列收起，不占宽度/列间距） */
@@ -1710,6 +1715,15 @@
         };
       });
     })();
+
+    /* 暂停保存：发起请求 → 对方同意后服务端写盘、房间销毁，7 天内可从「我的对局」恢复 */
+    $('btn-pause').onclick = () => {
+      if (G.mode !== 'pvp' || !G.net || !G.net.connected) return;
+      if (G.over || G.roomStatus !== 'playing') { chatSys('对局未在进行中，无法暂停'); return; }
+      SFX.S.click();
+      G.net.pauseOffer();
+      chatSys('已请求暂停，等待对方同意…');
+    };
   }
 
   function startPvp(action, room) {
@@ -1719,6 +1733,8 @@
     localStorage.setItem('xq-name', name);
     $('dialog-pvp').classList.remove('show');
     G.mode = 'pvp';
+    G.resumingRoom = (action === 'resume');
+    G.roomStatus = 'waiting';
     hideEvalBar();
     $('ai-level-panel').style.display = 'none';
     $('offline-panel').style.display = 'none';
@@ -1743,6 +1759,11 @@
     function doAction() {
       // 若已有等待中的 open 回调，避免重复触发
       doAction.done = true;
+      // 复用已建立的连接时不会再触发 open，顶部「连接中」要在这里纠正
+      if (G.net && G.net.connected) {
+        $('net-status').textContent = '已连接';
+        $('net-status').className = 'net-status ok';
+      }
       doPvpAction(action, room);
     }
     if (G.net && !G.net.connected && !doAction.done) {
@@ -1758,6 +1779,15 @@
     if (action === 'quick') G.net.quick(G.myName);
     else if (action === 'create') G.net.create(G.myName);
     else if (action === 'join') G.net.join(room, G.myName);
+    else if (action === 'resume') {
+      // 从「我的对局」恢复：房间可能已被服务端从内存删掉，resume-room 会按存档重建
+      G.mode = 'pvp';
+      $('net-panel').style.display = '';
+      $('btn-ready').style.display = 'none';
+      $('room-code').textContent = room;
+      $('room-code-hint').textContent = '正在恢复暂停对局…';
+      G.net.resumeRoom(room, G.myName);
+    }
   }
 
   function syncFromSnapshot(msg) {
@@ -1767,6 +1797,7 @@
     G.lastMove = msg.lastMove || null;
     G.over = msg.status === 'over';
     G.result = msg.result || null;
+    if (msg.status) G.roomStatus = msg.status;
     if (msg.clocks) G.clocks = { red: msg.clocks.red, black: msg.clocks.black };
     // 座位
     const myId = G.net.myId;
@@ -1840,8 +1871,25 @@
 
     net.on('created', (m) => { syncFromSnapshot(m); chatSys('房间已创建，等待对手…'); });
     net.on('joined', (m) => { syncFromSnapshot(m); refreshAIButton(m); refreshInvite(m); refreshReady(m); });
-    net.on('readying', (m) => { syncFromSnapshot(m); refreshReady(m.ready); });
+    net.on('readying', (m) => {
+      syncFromSnapshot(m);
+      refreshReady(m.ready);
+      if (G.resumingRoom) $('room-code-hint').textContent = '暂停对局：双方点「继续对局」即可接着下';
+    });
     net.on('ready-update', (m) => refreshReady(m.ready));
+    /* 恢复暂停对局：服务端按存档重建房间。首位恢复者拿到 waiting 快照，
+     * 两位到齐后会再收到 readying（走上面的既有准备流程） */
+    net.on('resumed', (m) => {
+      syncFromSnapshot(m);
+      if (m.status === 'readying') refreshReady(m.ready);
+      else $('btn-ready').style.display = 'none';   // 还差一位：先等对方从「我的对局」进入
+      const aiBtn = $('btn-add-ai');
+      if (aiBtn) aiBtn.style.display = 'none';      // 恢复局禁止添加电脑
+      const inviteBtn = $('btn-invite');
+      if (inviteBtn) inviteBtn.style.display = 'none';   // 只允许原两位玩家，别发邀请
+      $('room-code-hint').textContent = '暂停对局：双方点「继续对局」即可接着下';
+      chatSys('已进入暂停对局，等待双方到齐…');
+    });
     $('btn-ready').onclick = () => {
       SFX.S.click();
       net.send({ t: 'ready', on: !G.myReady });
@@ -1852,12 +1900,13 @@
       if (G.mode !== 'pvp' || !ready || G.over) { btn.style.display = 'none'; return; }
       const myKey = G.mySeat === 1 ? '1' : '-1';
       const oppKey = G.mySeat === 1 ? '-1' : '1';
+      const act = G.resumingRoom ? '继续对局' : '准备开局';
       G.myReady = !!ready[myKey];
       btn.style.display = '';
       btn.disabled = !!ready[myKey];
       btn.textContent = ready[myKey]
         ? '⌛ 已准备，等待对方…'
-        : (ready[oppKey] ? '✅ 对方已准备，点击准备开局' : '✅ 准备开局');
+        : (ready[oppKey] ? '✅ 对方已准备，点击' + act : (G.resumingRoom ? '▶ 继续对局' : '✅ 准备开局'));
     }
     net.on('rejoined', (m) => { syncFromSnapshot(m); chatSys('已重新连接'); refreshAIButton(m); refreshInvite(m); });
     net.on('start', (m) => {
@@ -1865,8 +1914,13 @@
       if (aiBtn) aiBtn.style.display = 'none';
       const readyBtn = $('btn-ready');
       if (readyBtn) readyBtn.style.display = 'none';
+      const resumed = !!G.resumingRoom;
+      G.resumingRoom = false;
+      G.roomStatus = 'playing';
       G.st = XQ.stateFromFEN(m.fen);
-      G.notations = []; G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
+      // 恢复局带 notations/lastMove，普通开局为空 → 两者都能正确还原
+      G.notations = (m.notations || []).slice();
+      G.over = false; G.result = null; G.lastMove = m.lastMove || null; G.mateType = null;
       G.clocks = { red: m.clocks.red, black: m.clocks.black };
       // 换先手重开后座位可能变化：按 playerId 重新判定
       if (m.redId && m.blackId) {
@@ -1886,7 +1940,7 @@
       redraw();
       renderNotation();
       refreshClocks();
-      chatSys('对局开始，红方先行' + (G.mySeat === 1 ? '，你执红' : '，你执黑'));
+      chatSys((resumed ? '暂停对局已恢复，' : '对局开始，') + '红方先行' + (G.mySeat === 1 ? '，你执红' : '，你执黑'));
       startLocalClock();
     });
     net.on('move', (m) => {
@@ -1923,6 +1977,7 @@
     net.on('end', (m) => {
       if (G.over) return;
       G.over = true;
+      G.roomStatus = 'over';
       G.clocks = m.clocks || G.clocks;
       finishGame(m.winner, m.reason, m.mateType);
       refreshClocks();
@@ -1980,6 +2035,31 @@
       chatSys('悔棋成功，退回两步');
       $('notation-panel') && document.querySelector('.notation-panel').classList.add('undo-flash');
       setTimeout(() => document.querySelector('.notation-panel').classList.remove('undo-flash'), 1600);
+    });
+    /* ---------- 暂停保存 / 恢复 ---------- */
+    net.on('pause-offer', () => {
+      SFX.S.ask();
+      showConfirm('pause', '对方想暂停保存这局（棋局存档 7 天），同意吗？');
+    });
+    net.on('pause-decline', () => { hideConfirm(); chatSys('对方拒绝了暂停'); });
+    net.on('paused', () => {
+      hideConfirm();
+      G.myReady = false;
+      G.roomStatus = 'lobby';
+      G.resumingRoom = false;
+      G.netRoom = null;   // 服务端房间已销毁，清掉房间码避免断线重连时自动 join
+      abandonChessGame();  // 内含 FX.clear()，横幅放在它之后才不会被清掉
+      FX.banner('对局已保存', { hold: 1200 });
+      showScene('lobby');
+      updateLobbyNet();
+      renderStatsPanel();
+      renderMyGames();
+    });
+    /* 写盘失败：暂停没成，对局继续（服务端不清房、不断线） */
+    net.on('pause-failed', () => {
+      hideConfirm();
+      FX.banner('保存失败，对局已继续', { hold: 1600 });
+      chatSys('暂停保存失败，对局继续');
     });
     net.on('peer-offline', () => {
       $('opp-sub').textContent = '⚠ 对手掉线（60 秒内可重连）';
@@ -2101,6 +2181,7 @@
     hideConfirm();
     if (kind === 'draw') G.net.drawAccept(true);
     else if (kind === 'undo') G.net.undoAccept(true);
+    else if (kind === 'pause') G.net.pauseAccept();
   };
   $('confirm-no').onclick = () => {
     SFX.S.click();
@@ -2108,6 +2189,7 @@
     hideConfirm();
     if (kind === 'draw') G.net.drawAccept(false);
     else if (kind === 'undo') G.net.undoAccept(false);
+    else if (kind === 'pause') G.net.pauseDecline();
   };
 
   /* ---------- 通用操作按钮 ---------- */
@@ -2367,6 +2449,7 @@
     sbStopDemo && sbStopDemo();
     $('dialog-sandbox') && $('dialog-sandbox').classList.remove('show');
     G.mode = 'lobby';
+    G.resumingRoom = false;
     hideEvalBar();
     G.thinkToken++;
     if (G.clockTimer) clearInterval(G.clockTimer);
@@ -2517,6 +2600,39 @@
     }
   }
 
+  /* ---------- 大厅「我的对局」：暂停保存的棋局（7 天内可恢复） ---------- */
+  async function renderMyGames() {
+    const panel = $('my-games-panel');
+    if (!panel) return;
+    if (!G.loggedIn || !G.myName) { panel.style.display = 'none'; return; }
+    try {
+      const resp = await fetch('/api/my-games?name=' + encodeURIComponent(G.myName));
+      const j = await resp.json();
+      const list = $('my-games-list');
+      list.innerHTML = '';
+      if (!j.ok || !j.games || !j.games.length) { panel.style.display = 'none'; return; }
+      panel.style.display = '';
+      for (const g of j.games) {
+        const div = document.createElement('div');
+        div.className = 'my-game-item';
+        const days = Math.max(1, Math.ceil(g.remainMs / 86400000));
+        div.innerHTML = `
+          <span class="mg-vs">${escapeHtml(g.redAvatar)} ${escapeHtml(g.redName)} <b>vs</b> ${escapeHtml(g.blackAvatar)} ${escapeHtml(g.blackName)}</span>
+          <span class="mg-meta">房间 ${escapeHtml(g.room)} · 已下 ${g.moveCount} 步 · 剩 ${days} 天</span>
+          <button class="mg-enter">进入</button>`;
+        div.querySelector('.mg-enter').onclick = () => resumePausedGame(g);
+        list.appendChild(div);
+      }
+    } catch (e) { panel.style.display = 'none'; }
+  }
+
+  /* 进入暂停对局：服务端按存档重建房间并固定红黑座位，双方都到齐后点「继续对局」开下 */
+  function resumePausedGame(g) {
+    SFX.S.click();
+    G.resumingRoom = true;
+    startPvp('resume', g.room);   // startPvp 负责连接、场景切换与房间码展示
+  }
+
   /* ---------- 大厅登录 / 注册（输昵称即可，首次自动注册） ---------- */
   function setLoginState(logged, name) {
     G.loggedIn = logged;
@@ -2526,6 +2642,7 @@
       ? '✓ 当前用户：' + name + '（联机对战已就绪）'
       : '未登录 — 人机 / 残局 / 沙盘可直接玩；联机对战需先登录';
     renderStatsPanel();
+    renderMyGames();
   }
   const DICE_A = ['踏雪', '追风', '凌云', '听雨', '望月', '惊鸿', '断浪', '摘星', '寒江', '孤灯', '逐日', '听涛'];
   const DICE_B = ['小棋王', '大将军', '老棋痴', '少年游', '百胜将', '卧龙生', '金枪手', '神算子'];
@@ -2656,6 +2773,7 @@
   }
   updateLobbyNet();
   renderStatsPanel();
+  renderMyGames();
   setPlayerCards();
   redraw();
 })(window);
