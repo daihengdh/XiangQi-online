@@ -1725,10 +1725,11 @@
           cd[kind] = Date.now() + 5000;
           btn.disabled = true;
           const old = btn.textContent;
+          const label = old.replace(/\s+\d+s$/, '');   // 单独存图标+文字，倒计时别把 emoji 抹掉
           const iv = setInterval(() => {
             const left = Math.ceil((cd[kind] - Date.now()) / 1000);
             if (left <= 0) { clearInterval(iv); btn.disabled = false; btn.textContent = old; }
-            else btn.textContent = old.replace(/^\S+\s/, '') + ' ' + left + 's';
+            else btn.textContent = label + ' ' + left + 's';
           }, 200);
         };
       });
@@ -2024,6 +2025,7 @@
       }
     });
     net.on('chat', (m) => {
+      if (m.seat === G.mySeat) return;   // 自己发的本地已 echo，服务端广播回来不再重复显示/弹气泡
       chatAdd(m.from, m.text, m.seat);
       const t = String(m.text || '');
       if ([...t].length <= 2 && /\p{Extended_Pictographic}/u.test(t)) {
@@ -2068,6 +2070,7 @@
       G.roomStatus = 'lobby';
       G.resumingRoom = false;
       G.netRoom = null;   // 服务端房间已销毁，清掉房间码避免断线重连时自动 join
+      try { localStorage.removeItem('xq-room'); } catch (e) {}   // 防止之后带旧 ?room= 邀请链接误 join 已销毁房间
       abandonChessGame();  // 内含 FX.clear()，横幅放在它之后才不会被清掉
       FX.banner('对局已保存', { hold: 1200 });
       showScene('lobby');
@@ -2636,9 +2639,12 @@
         const div = document.createElement('div');
         div.className = 'my-game-item';
         const days = Math.max(1, Math.ceil(g.remainMs / 86400000));
+        const sd = new Date(g.savedAt || Date.now());
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const savedLabel = pad2(sd.getMonth() + 1) + '-' + pad2(sd.getDate()) + ' ' + pad2(sd.getHours()) + ':' + pad2(sd.getMinutes());
         div.innerHTML = `
           <span class="mg-vs">${escapeHtml(g.redAvatar)} ${escapeHtml(g.redName)} <b>vs</b> ${escapeHtml(g.blackAvatar)} ${escapeHtml(g.blackName)}</span>
-          <span class="mg-meta">房间 ${escapeHtml(g.room)} · 已下 ${g.moveCount} 步 · 剩 ${days} 天</span>
+          <span class="mg-meta">房间 ${escapeHtml(g.room)} · 已下 ${g.moveCount} 步 · ${savedLabel} 保存 · 剩 ${days} 天</span>
           <button class="mg-enter">进入</button>`;
         div.querySelector('.mg-enter').onclick = () => resumePausedGame(g);
         list.appendChild(div);
@@ -2726,7 +2732,7 @@
       try {
         const resp = await fetch('/api/login', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: $('user-name').value.trim(), password: $('user-pass').value }),
+          body: JSON.stringify({ name: $('user-name').value.trim(), password: $('user-pass').value, avatar: (document.querySelector('#avatar-pick .sel') || {}).textContent || '' }),
         });
         const j = await resp.json();
         if (j.ok) { userSuccess(j, '欢迎回来'); return; }

@@ -119,7 +119,7 @@
     pauseOffer() { this.send({ t: 'pause' }); }
     pauseAccept() { this.send({ t: 'pause-accept' }); }
     pauseDecline() { this.send({ t: 'pause-decline' }); }
-    resumeRoom(room, name) { this.send({ t: 'resume-room', room, name }); }
+    resumeRoom(room, name) { this.left = false; this.send({ t: 'resume-room', room, name }); }
     leave() { this.left = true; this.room = null; this.send({ t: 'leave' }); }
   }
 

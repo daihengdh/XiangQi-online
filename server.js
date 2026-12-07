@@ -44,6 +44,9 @@ const userStore = (() => {
       touch(name, token) {
         db.prepare('UPDATE users SET token = ?, last_login = ? WHERE name = ?').run(token, Date.now(), name);
       },
+      setAvatar(name, avatar) {
+        db.prepare('UPDATE users SET avatar = ? WHERE name = ?').run(avatar, name);
+      },
     };
   } catch (e) {
     const uf = path.join(__dirname, 'users.json');
@@ -58,6 +61,11 @@ const userStore = (() => {
       },
       touch(name, token) {
         if (data[name]) { data[name].token = token; data[name].last = Date.now(); }
+        try { fs.writeFileSync(uf, JSON.stringify(data, null, 1)); } catch (e2) {}
+      },
+      setAvatar(name, avatar) {
+        if (!data[name]) return;
+        data[name].avatar = avatar;
         try { fs.writeFileSync(uf, JSON.stringify(data, null, 1)); } catch (e2) {}
       },
     };
@@ -158,11 +166,12 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 1e4) req.destroy(); });
     req.on('end', () => {
-      let name = '', password = '';
+      let name = '', password = '', avatar = '';
       try {
         const j = JSON.parse(body || '{}');
         name = String(j.name || '').trim();
         password = String(j.password || '');
+        avatar = String(j.avatar || '');
       } catch (e) {}
       const bad = (error, code) => {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -172,11 +181,15 @@ const server = http.createServer((req, res) => {
       const u = userStore.get(name);
       if (!u) return bad('该昵称尚未注册，请点「注册新用户」', 'not_found');
       if (!verifyPassword(password, u.pw_hash, u.pw_salt)) return bad('密码错误，再试试', 'pass_wrong');
+      /* 登录时带了合法头像 → 更新该用户头像（老用户重新登录不再丢选择） */
+      const prevAvatar = u.avatar || '🧑';
+      const finalAvatar = AVATARS.includes(avatar) ? avatar : prevAvatar;
+      if (finalAvatar !== prevAvatar) userStore.setAvatar(name, finalAvatar);
       const token = newToken();
       userStore.touch(name, token);
-      console.log('[用户] 登录：' + name);
+      console.log('[用户] 登录：' + name + (finalAvatar !== prevAvatar ? '（头像更新 ' + prevAvatar + '→' + finalAvatar + '）' : ''));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, name, token, avatar: u.avatar || '🧑' }));
+      res.end(JSON.stringify({ ok: true, name, token, avatar: finalAvatar }));
     });
     return;
   }
@@ -230,8 +243,15 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && urlPath === '/api/my-games') {
     const u = new URL(req.url, 'http://x');
     const name = String(u.searchParams.get('name') || '');
-    const store = prunePausedStore(loadPausedStore());
-    writePausedStore(store);
+    const store = loadPausedStore();
+    if (!store) {   // 读不了存档 ≠ 没有存档：绝不能拿空档覆盖清空
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: '存档暂时无法读取' }));
+      return;
+    }
+    const before = Object.keys(store).length;
+    prunePausedStore(store);
+    if (Object.keys(store).length !== before) writePausedStore(store);   // 仅在 prune 真删了东西时落盘
     const games = [];
     for (const rec of Object.values(store)) {
       if (!rec || !rec.red || !rec.black || !Array.isArray(rec.moves)) continue;   // 坏记录跳过
@@ -436,8 +456,22 @@ const STORE_FILE = path.join(__dirname, 'rooms-store.json');
 const PAUSE_TTL = 7 * 24 * 3600 * 1000;
 
 function loadPausedStore() {
-  try { return JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) || {}; }
-  catch (e) { return {}; }
+  let raw;
+  try {
+    raw = fs.readFileSync(STORE_FILE, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return {};   // 还没存过档：空档
+    console.error('[存档] 读取失败:', e.message);
+    return null;                          // 存在但读不了：调用方不得当空档写回
+  }
+  try {
+    const j = JSON.parse(raw);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('顶层不是对象');
+    return j;
+  } catch (e) {
+    console.error('[存档] 解析失败:', e.message);
+    return null;
+  }
 }
 function writePausedStore(store) {
   const tmp = STORE_FILE + '.tmp';
@@ -458,7 +492,9 @@ function prunePausedStore(store) {
   return store;
 }
 function savePausedRoom(room) {
-  const store = prunePausedStore(loadPausedStore());
+  const store = loadPausedStore();
+  if (!store) { console.error('[存档] 存档暂时无法读取，本次暂停不保存'); return false; }
+  prunePausedStore(store);
   store[room.id] = {
     room: room.id,
     fen: XQ.toFEN(room.st),
@@ -473,7 +509,7 @@ function savePausedRoom(room) {
 }
 function removePausedRoom(roomId) {
   const store = loadPausedStore();
-  if (!store[roomId]) return;
+  if (!store || !store[roomId]) return;
   delete store[roomId];
   writePausedStore(store);
 }
@@ -738,7 +774,11 @@ function route(conn, raw) {
       const roomId = String(msg.room || '').toUpperCase();
       const room = rooms.get(roomId);
       if (!room) { conn.send(JSON.stringify({ t: 'error', error: '房间不存在' })); break; }
-      if (room.resuming) { conn.send(JSON.stringify({ t: 'error', error: '这是暂停的对局，请从「我的对局」恢复' })); break; }   // 第三方不可混入
+      if (room.resuming) {
+        // 恢复等待期的原玩家刷新/断线重连：统一转给 resume-room（原玩家放行、第三方仍被拒）
+        route(conn, JSON.stringify({ t: 'resume-room', room: roomId, name: msg.name, token: msg.token }));
+        break;
+      }
       if (room.black && room.blackConn) {
         // 旁观者或重连失败：先看是否能凭旧 id 认领空位
         const claimSeat = (p, id) => p && p.id === id && !((p.id === room.red.id) ? room.redConn : room.blackConn);
@@ -869,6 +909,11 @@ function route(conn, raw) {
       if (!room || room.status !== 'playing') break;
       const seat = seatOf(room, conn.playerId);
       if (!seat) break;
+      /* 游客局暂停后没处找回（「我的对局」需登录且有账号）：从源头禁止，避免存了等于丢 */
+      if (!room.red || !room.black || !userStore.get(room.red.name) || !userStore.get(room.black.name)) {
+        conn.send(JSON.stringify({ t: 'error', error: '双方都需注册账号才能暂停保存对局（让对方先注册）' }));
+        break;
+      }
       room.pauseOffer = { seat };
       broadcast(room, { t: 'pause-offer', from: seat === 1 ? room.red.name : room.black.name, seat }, conn.playerId);
       break;
@@ -878,7 +923,14 @@ function route(conn, raw) {
       if (!room || room.status !== 'playing' || !room.pauseOffer) break;
       const seat = seatOf(room, conn.playerId);
       if (!seat || seat === room.pauseOffer.seat) break;   // 只能对方同意，不能自己同意自己
+      /* 保险：发起后若账号状态异常，仍不允许把游客局存成找不回的死档 */
+      if (!room.red || !room.black || !userStore.get(room.red.name) || !userStore.get(room.black.name)) {
+        room.pauseOffer = null;
+        conn.send(JSON.stringify({ t: 'error', error: '双方都需注册账号才能暂停保存对局（让对方先注册）' }));
+        break;
+      }
       applyClockTick(room, Date.now());
+      if (room.status !== 'playing') break;   // 刚才恰好超时判负：不能再存暂停档
       const saved = savePausedRoom(room);
       if (!saved) {
         // 写盘失败：不能删房，否则双方同意暂停却丢掉整局；清掉 offer 让对局继续
@@ -908,19 +960,29 @@ function route(conn, raw) {
       if (!room) {
         // 从存档载入（rooms 里没有才载入：双方同时恢复时先到者建房，后到者走上面已有房间路径）
         try {
-          const store = prunePausedStore(loadPausedStore());
-          writePausedStore(store);
+          const store = loadPausedStore();
+          if (!store) { conn.send(JSON.stringify({ t: 'error', error: '存档暂时无法读取，请稍后再试' })); break; }
+          const before = Object.keys(store).length;
+          prunePausedStore(store);
+          if (Object.keys(store).length !== before) writePausedStore(store);   // 仅在 prune 真删了东西时落盘
           const rec = store[roomId];
           if (!rec) { conn.send(JSON.stringify({ t: 'error', error: '对局不存在或已过期' })); break; }
-          if (!rec.red || !rec.black || !rec.clocks || !rec.fen ||
+          if (!rec.red || !rec.black || !rec.clocks ||
               !Array.isArray(rec.moves) || !Array.isArray(rec.notations)) {
             throw new Error('存档字段缺失或类型错误');
           }
           if (rec.red.name !== name && rec.black.name !== name) { conn.send(JSON.stringify({ t: 'error', error: '这局不是你俩的对局' })); break; }
+          /* 关键：从标准开局逐个重放着法重建局面，保证 st.ply/hist 与 moveList 完全一致。
+           * 之前只按存档 FEN 恢复（ply=0），空历史下悔棋 unmake 会把盘面抹坏。 */
+          const st = XQ.stateFromFEN(XQ.START_FEN);
+          for (const m of rec.moves) {
+            if (!Number.isInteger(m) || !XQ.legalMoves(st).includes(m)) throw new Error('存档着法非法：' + m);
+            XQ.make(st, m);
+          }
           room = {
             id: roomId, createdAt: Date.now(), status: 'waiting',
             red: null, black: null, redConn: null, blackConn: null,
-            st: XQ.stateFromFEN(rec.fen), moveList: rec.moves.slice(), notationList: rec.notations.slice(),
+            st, moveList: rec.moves.slice(), notationList: rec.notations.slice(),
             lastMove: null, result: null, drawOffer: null, undoOffer: null,
             clockRed: rec.clocks.red, clockBlack: rec.clocks.black, turnStart: 0,
             aiPlayerId: null, aiTimer: null, ready: { 1: false, '-1': false }, pendingSwap: false,
