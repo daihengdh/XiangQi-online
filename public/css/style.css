@@ -307,6 +307,21 @@ body {
 #replay-bar button:hover { filter: brightness(1.2); }
 #replay-bar #rp-label { color: #ffe9b8; font-size: 14px; font-family: "KaiTi", serif; min-width: 200px; text-align: center; }
 
+/* 皮卡鱼助理浮窗（联机支招，仅本机可见） */
+#hint-toast {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 1000;
+  background: rgba(24,14,4,.95); border: 1.5px solid var(--gold); border-radius: 12px;
+  padding: 10px 20px; color: #ffe9b8; font-size: 15.5px; letter-spacing: 1px;
+  box-shadow: 0 10px 36px rgba(0,0,0,.65); cursor: pointer; max-width: 92vw;
+  animation: hint-toast-in .25s ease-out;
+}
+#hint-toast b { color: #ffd24d; font-size: 19px; font-family: "KaiTi", serif; letter-spacing: 2px; }
+#hint-toast .sub { color: #cbb488; font-size: 12.5px; margin-left: 8px; }
+@keyframes hint-toast-in {
+  0% { opacity: 0; transform: translate(-50%, -10px); }
+  100% { opacity: 1; transform: translate(-50%, 0); }
+}
+
 #evalbar {
   position: absolute; left: -34px; top: 46px; width: 18px; height: 608px;
   border: 2px solid #5b3a16; border-radius: 9px; overflow: hidden;

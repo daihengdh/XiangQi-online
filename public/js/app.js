@@ -59,6 +59,8 @@
     $(name === 'lobby' ? 'scene-lobby' : 'scene-game').classList.add('active');
     $('btn-back').style.display = name === 'lobby' ? 'none' : '';
     setTimeout(fitBoard, 0);
+    /* 联机模式不显示「支招」按钮（支招走 H 快捷键，见 pvpHint；其他模式保留按钮） */
+    $('btn-hint').style.display = (name === 'game' && G.mode === 'pvp') ? 'none' : '';
     $('mode-tag').textContent = name === 'lobby' ? '大厅' : (G.mode === 'pve' ? '人机对战' : G.mode === 'endgame' ? '残局闯关' : G.mode === 'offline' ? '线下对战' : '局域网联机');
   }
 
@@ -2156,7 +2158,80 @@
   }
 
   /* ---------- 支招：大师档引擎给当前局面算最佳着法 ---------- */
+  /* ---------- 皮卡鱼助理（联机专用）：只在本机显示建议，不写聊天、对方无感 ---------- */
+  let hintToastTimer = null;
+  function showHintToast(html, hold) {
+    const el = $('hint-toast');
+    if (!el) return;
+    el.innerHTML = html;
+    el.style.display = '';
+    el.onclick = () => { el.style.display = 'none'; };
+    if (hintToastTimer) clearTimeout(hintToastTimer);
+    hintToastTimer = setTimeout(() => { el.style.display = 'none'; }, hold || 9000);
+  }
+
+  let pvpHintBusy = false;
+  async function pvpHint() {
+    if (G.over) { showHintToast('对局已结束', 3000); return; }
+    if (!G.net || !G.net.connected) { showHintToast('还没连上服务器', 3000); return; }
+    if (G.st.turn !== G.mySeat) { showHintToast('🤫 轮到你走的时候再帮你算', 3000); return; }
+    if (pvpHintBusy) return;
+    pvpHintBusy = true;
+    const fen = XQ.toFEN(G.st);
+    // 整盘着法历史（重复局面判定，和线下辅助同一套格式）
+    const sqU = (sq) => 'abcdefghi'[sq % 9] + (9 - ((sq / 9) | 0));
+    const hist = [];
+    for (let i = 0; i < G.st.ply; i++) {
+      const m = G.st.histM[i];
+      hist.push(sqU(m >>> 7) + sqU(m & 127));
+    }
+    showHintToast('🤖 皮卡鱼思考中…', 60000);
+    try {
+      let done = false;
+      try {
+        const resp = await fetch('/api/bestmove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fen, movetime: 2500, hist }),
+        });
+        if (resp.ok) {
+          const j = await resp.json();
+          if (j.legal && j.from != null && !G.over && XQ.toFEN(G.st) === fen) {
+            board.showHint(j.from, j.to);
+            const notation = j.notation || XQ.moveToChinese(G.st, XQ.encode(j.from, j.to));
+            $('evalbar').style.display = 'block';
+            setEvalBar(j.score, j.kind, G.mySeat);
+            showHintToast('🤫 皮卡鱼建议：<b>' + notation + '</b><span class="sub">' + hintScoreText(j.score) + ' · 胜率 ' + winRateText(j.score) + '%</span>');
+            SFX.S.ask();
+            done = true;
+          }
+        }
+      } catch (e) { /* 服务器不可用 → 内置兜底 */ }
+      if (done) return;
+      if (G.over || XQ.toFEN(G.st) !== fen) return;
+      const r = await aiWorkerCall(G.st, 5, 4000, 20, false);
+      if (!r || !r.move) { showHintToast('支招失败，再试一次', 3000); return; }
+      if (G.over || XQ.toFEN(G.st) !== fen) return;
+      board.showHint(r.move.from, r.move.to);
+      const notation = XQ.moveToChinese(G.st, (r.move.from << 7) | r.move.to);
+      $('evalbar').style.display = 'block';
+      setEvalBar(r.score, 'cp', G.mySeat);
+      showHintToast('🤫 建议【内置引擎】：<b>' + notation + '</b><span class="sub">' + hintScoreText(r.score) + '</span>');
+      SFX.S.ask();
+    } finally {
+      pvpHintBusy = false;
+    }
+  }
+  /* 快捷键：联机对局中按 H = 皮卡鱼助理（输入框里打字不触发） */
+  document.addEventListener('keydown', (e) => {
+    if (G.mode !== 'pvp' || G.over) return;
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'h' || e.key === 'H') { e.preventDefault(); pvpHint(); }
+  });
+
   $('btn-hint').onclick = async () => {
+    if (G.mode === 'pvp') { SFX.S.click(); pvpHint(); return; }   // 联机：走皮卡鱼助理（不写聊天）
     if (G.over) { chatSys('对局已结束'); return; }
     if (G.mode === 'offline') {
       // 线下模式：支招自动触发，此按钮用于重算/重看建议
