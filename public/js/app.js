@@ -22,6 +22,7 @@
     net: null,              // Net 实例
     netRoom: null,
     myName: localStorage.getItem('xq-name') || '',
+    avatar: localStorage.getItem('xq-avatar') || '',   // 头像 emoji（未登录/老用户为空，渲染时兜底 🧑）
     thinkToken: 0,          // 作废中的 AI 计算
     suggestToken: 0,        // 作废中的线下支招计算
     pendingConfirm: null,   // 'draw' | 'undo'
@@ -2407,11 +2408,24 @@
       ? '当前用户：' + G.myName
       : '未登录 — 人机 / 残局 / 沙盘可直接玩；联机需先登录';
     $('user-logout').style.display = G.loggedIn ? '' : 'none';
+    /* 头像选择：白名单 emoji 单选，当前头像高亮 */
+    const AVS = ['😎', '🐯', '🦊', '🐼', '🐸', '🐵', '🦁', '🐰'];
+    const pick = $('avatar-pick');
+    pick.innerHTML = '';
+    AVS.forEach(a => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = a;
+      if (a === (G.avatar || '🧑')) b.classList.add('sel');
+      b.onclick = () => { pick.querySelectorAll('button').forEach(x => x.classList.remove('sel')); b.classList.add('sel'); };
+      pick.appendChild(b);
+    });
     $('dialog-user').classList.add('show');
   }
   function userSuccess(j, label) {
     G.myName = j.name;
     G.loggedIn = true;
+    G.avatar = j.avatar || '🧑';
+    localStorage.setItem('xq-avatar', G.avatar);
     localStorage.setItem('xq-name', j.name);
     localStorage.setItem('xq-token', j.token);
     setLoginState(true, j.name);
@@ -2458,7 +2472,7 @@
       try {
         const resp = await fetch('/api/register', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: $('user-name').value.trim(), password: $('user-pass').value }),
+          body: JSON.stringify({ name: $('user-name').value.trim(), password: $('user-pass').value, avatar: (document.querySelector('#avatar-pick .sel') || {}).textContent || '🧑' }),
         });
         const j = await resp.json();
         if (j.ok) { userSuccess(j, '注册成功'); return; }
@@ -2478,6 +2492,7 @@
     if (savedName && savedToken) {
       G.myName = savedName;
       G.loggedIn = true;
+      G.avatar = localStorage.getItem('xq-avatar') || '🧑';
       $('login-name').value = savedName;
       setLoginState(true, savedName);
     }

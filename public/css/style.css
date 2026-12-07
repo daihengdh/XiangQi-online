@@ -406,6 +406,14 @@ body {
 }
 .dialog .btns button:hover { filter: brightness(1.15); }
 
+/* 用户弹窗：头像选择器（emoji 单选，选中描红边） */
+.avatar-pick { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.avatar-pick button {
+  font-size: 24px; width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+  background: #fbf5e3; border: 2px solid #d8c391; line-height: 1;
+}
+.avatar-pick button.sel { border-color: var(--red); background: #ffe9c0; }
+
 /* ---------- 特效层 ---------- */
 #fx-layer {
   position: fixed; inset: 0; z-index: 50; pointer-events: none;

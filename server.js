@@ -20,6 +20,9 @@ const MIME = {
 };
 
 const NAME_RE = /^[一-龥A-Za-z0-9_]{1,12}$/;
+/* 可选头像白名单（emoji）；空/非白名单一律兜底 🧑 */
+const AVATARS = ['😎', '🐯', '🦊', '🐼', '🐸', '🐵', '🦁', '🐰'];
+const pickAvatar = (a) => AVATARS.includes(String(a || '')) ? String(a) : '🧑';
 /* ---------- 用户存储与登录（node:sqlite 优先，JSON 兜底，保持零 npm 依赖）
  * 账号 = 唯一昵称 + 可选密码（scrypt 哈希；老用户未设密码则免密登录，平滑兼容） ---------- */
 const crypto = require('crypto');
@@ -28,15 +31,15 @@ const userStore = (() => {
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(path.join(__dirname, 'users.db'));
     db.exec('CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, token TEXT, created_at INTEGER, last_login INTEGER)');
-    for (const col of ['pw_hash TEXT', 'pw_salt TEXT']) {   // 老库平滑迁移：补密码列
+    for (const col of ['pw_hash TEXT', 'pw_salt TEXT', 'avatar TEXT']) {   // 老库平滑迁移：补密码/头像列
       try { db.exec('ALTER TABLE users ADD COLUMN ' + col); } catch (e) {}
     }
     return {
       kind: 'sqlite',
-      get(name) { const r = db.prepare('SELECT name, token, pw_hash, pw_salt FROM users WHERE name = ?').get(name); return r || null; },
-      create(name, token, pwHash, pwSalt) {
-        db.prepare('INSERT INTO users (name, token, created_at, last_login, pw_hash, pw_salt) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(name, token, Date.now(), Date.now(), pwHash || null, pwSalt || null);
+      get(name) { const r = db.prepare('SELECT name, token, pw_hash, pw_salt, avatar FROM users WHERE name = ?').get(name); return r || null; },
+      create(name, token, pwHash, pwSalt, avatar) {
+        db.prepare('INSERT INTO users (name, token, created_at, last_login, pw_hash, pw_salt, avatar) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(name, token, Date.now(), Date.now(), pwHash || null, pwSalt || null, avatar || '🧑');
       },
       touch(name, token) {
         db.prepare('UPDATE users SET token = ?, last_login = ? WHERE name = ?').run(token, Date.now(), name);
@@ -49,8 +52,8 @@ const userStore = (() => {
     return {
       kind: 'json',
       get(name) { return data[name] || null; },
-      create(name, token, pwHash, pwSalt) {
-        data[name] = { created: Date.now(), last: Date.now(), token, pwHash: pwHash || '', pwSalt: pwSalt || '' };
+      create(name, token, pwHash, pwSalt, avatar) {
+        data[name] = { created: Date.now(), last: Date.now(), token, pwHash: pwHash || '', pwSalt: pwSalt || '', avatar: avatar || '🧑' };
         try { fs.writeFileSync(uf, JSON.stringify(data, null, 1)); } catch (e2) {}
       },
       touch(name, token) {
@@ -173,21 +176,22 @@ const server = http.createServer((req, res) => {
       userStore.touch(name, token);
       console.log('[用户] 登录：' + name);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, name, token }));
+      res.end(JSON.stringify({ ok: true, name, token, avatar: u.avatar || '🧑' }));
     });
     return;
   }
 
-  /* API：注册（POST /api/register {name, password?}）——昵称唯一；密码可选（设了以后登录必输） */
+  /* API：注册（POST /api/register {name, password?, avatar?}）——昵称唯一；密码可选（设了以后登录必输） */
   if (req.method === 'POST' && urlPath === '/api/register') {
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 1e4) req.destroy(); });
     req.on('end', () => {
-      let name = '', password = '';
+      let name = '', password = '', avatar = '🧑';
       try {
         const j = JSON.parse(body || '{}');
         name = String(j.name || '').trim();
         password = String(j.password || '');
+        avatar = pickAvatar(j.avatar);
       } catch (e) {}
       const bad = (error, code) => {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -198,10 +202,10 @@ const server = http.createServer((req, res) => {
       if (password.length > 64) return bad('密码最长 64 位', 'bad_pass');
       const token = newToken();
       const pw = password ? hashPassword(password) : { hash: null, salt: null };
-      userStore.create(name, token, pw.hash, pw.salt);
+      userStore.create(name, token, pw.hash, pw.salt, avatar);
       console.log('[用户] 新注册：' + name + (password ? '（已设密码）' : '（免密）'));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, name, token, isNew: true }));
+      res.end(JSON.stringify({ ok: true, name, token, isNew: true, avatar }));
     });
     return;
   }
