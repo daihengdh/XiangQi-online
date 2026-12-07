@@ -393,7 +393,7 @@
       const getXY = (e) => {
         const rect = this.canvas.getBoundingClientRect();
         const scale = 1;  // CSS 尺寸 = 逻辑尺寸
-        return { x: (e.clientX - rect.left) / (rect.width / 608), y: (e.clientY - rect.top) / (rect.height / 700) };
+        return { x: (e.clientX - rect.left) / (rect.width / 604), y: (e.clientY - rect.top) / (rect.height / 668) };
       };
       this.canvas.addEventListener('click', (e) => {
         if (this.locked) return;

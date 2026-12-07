@@ -221,9 +221,10 @@ body {
 /* 聊天 */
 .chat-box { display: flex; gap: 8px; margin-top: 8px; }
 .chat-box input {
-  flex: 1; font: inherit; font-size: 13px; padding: 8px 10px;
+  flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 8px 10px;
   border-radius: 8px; border: 1px solid #9a7038; background: #fbf5e3; color: var(--ink);
 }
+.chat-box button { flex: 0 0 auto; padding-left: 10px; padding-right: 10px; }
 #chat-log {
   height: 110px; overflow-y: auto; font-size: 13px; line-height: 1.7;
 }

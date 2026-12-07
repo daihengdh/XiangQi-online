@@ -37,21 +37,39 @@
 
   const board = new Board($('board'));
 
-  /* 手机/窄屏：棋盘整体缩放（点击坐标按缩放后的 rect 归一化，天然兼容） */
+  /* 手机/窄屏：棋盘整体缩放（点击坐标按缩放后的 rect 归一化，天然兼容）
+   * 桌面矮屏（如 1366×768 / 1280×720）再按可用高度缩放，保证上下玩家卡（头像/昵称/计时）不被裁出视口 */
+  const BOARD_W = 604, BOARD_H = 668, CARD_W = 608;
   function fitBoard() {
     const wrap = document.getElementById('board-wrap');
     const scaleEl = document.getElementById('board-scale');
-    if (!wrap || !scaleEl) return;
-    if (window.innerWidth < 660) {
-      const s = Math.min(1, (window.innerWidth - 14) / 608);
+    const col = document.getElementById('board-col');
+    if (!wrap || !scaleEl || !col) return;
+    const cards = col.querySelectorAll('.player-card');
+    /* 先还原到自然尺寸，再统一计算宽/高两个方向的缩放 */
+    scaleEl.style.transform = '';
+    scaleEl.style.transformOrigin = 'top left';
+    wrap.style.width = '';
+    wrap.style.height = '';
+    cards.forEach((c) => { c.style.width = ''; });
+    const sW = window.innerWidth < 660 ? Math.min(1, (window.innerWidth - 14) / BOARD_W) : 1;
+    let sH = 1;
+    const scene = document.getElementById('scene-game');
+    if (scene && scene.classList.contains('active')) {
+      const cs = getComputedStyle(scene);
+      const colCs = getComputedStyle(col);
+      let cardH = 0;
+      cards.forEach((c) => { cardH += c.getBoundingClientRect().height; });
+      const gaps = (parseFloat(colCs.rowGap) || 0) * Math.max(0, col.children.length - 1);
+      const availH = scene.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - cardH - gaps;
+      if (availH > 0) sH = Math.min(1, availH / BOARD_H);
+    }
+    const s = Math.min(sW, sH);
+    if (s < 1) {
       scaleEl.style.transform = 'scale(' + s + ')';
-      scaleEl.style.transformOrigin = 'top left';
-      wrap.style.width = Math.round(608 * s) + 'px';
-      wrap.style.height = Math.round(700 * s) + 'px';
-    } else {
-      scaleEl.style.transform = '';
-      wrap.style.width = '';
-      wrap.style.height = '';
+      wrap.style.width = Math.round(BOARD_W * s) + 'px';
+      wrap.style.height = Math.round(BOARD_H * s) + 'px';
+      cards.forEach((c) => { c.style.width = Math.round(CARD_W * s) + 'px'; });
     }
   }
   window.addEventListener('resize', fitBoard);
@@ -1934,6 +1952,7 @@
       $('me-name').textContent = (G.myName || '你') + (myRed ? '（红）' : '（黑）');
       $('opp-name').textContent = (myRed ? m.black : m.red) + (myRed ? '（黑）' : '（红）');
       $('opp-sub').textContent = '在线对弈中';
+      $('me-sub').textContent = '在线对弈中';
       $('room-code-hint').textContent = '对局进行中';
       FX.clear();
       ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
