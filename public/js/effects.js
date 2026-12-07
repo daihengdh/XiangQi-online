@@ -182,7 +182,18 @@
     return box;
   }
 
+  /* 收到 emoji 时在棋盘边弹出大气泡 */
+  function emojiBubble(ch) {
+    const l = layer();
+    if (!l) return;
+    const div = document.createElement('div');
+    div.className = 'fx-emoji';
+    div.textContent = ch;
+    l.appendChild(div);
+    setTimeout(() => div.remove(), 2000);
+  }
+
   root.FX = {
-    clear, banner, slash, ripple, mate, result, MATE_STYLES,
+    clear, banner, slash, ripple, mate, result, emojiBubble, MATE_STYLES,
   };
 })(window);

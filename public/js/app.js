@@ -1672,6 +1672,22 @@
       if (room.length !== 4) { $('pvp-room').focus(); return; }
       startPvp('join', room);
     };
+    /* emoji 表情条：点一下发到聊天，对方收到弹大气泡 */
+    const EMOJIS = ['😂', '👍', '😅', '🤡', '😭', '💪', '🎉', '🍵'];
+    (function bindEmojiBar() {
+      const bar = $('emoji-bar');
+      EMOJIS.forEach(em => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = em; b.title = '发送表情';
+        b.onclick = () => {
+          if (G.mode !== 'pvp' || !G.net || !G.net.connected) return;
+          SFX.S.click();
+          G.net.chat(em);
+          chatAdd(G.myName || '我', em, G.mySeat);
+        };
+        bar.appendChild(b);
+      });
+    })();
   }
 
   function startPvp(action, room) {
@@ -1910,7 +1926,13 @@
         renderNotation();
       }
     });
-    net.on('chat', (m) => chatAdd(m.from, m.text, m.seat));
+    net.on('chat', (m) => {
+      chatAdd(m.from, m.text, m.seat);
+      const t = String(m.text || '');
+      if ([...t].length <= 2 && /\p{Extended_Pictographic}/u.test(t)) {
+        FX.emojiBubble(t);
+      }
+    });
     net.on('draw-offer', (m) => {
       if (m.from === net.myId) { chatSys('已发出求和请求'); return; }
       SFX.S.ask();
