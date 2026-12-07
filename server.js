@@ -924,7 +924,7 @@ function route(conn, raw) {
             lastMove: null, result: null, drawOffer: null, undoOffer: null,
             clockRed: rec.clocks.red, clockBlack: rec.clocks.black, turnStart: 0,
             aiPlayerId: null, aiTimer: null, ready: { 1: false, '-1': false }, pendingSwap: false,
-            resuming: true, resumeNames: [rec.red.name, rec.black.name],
+            resuming: true, resumeRedName: rec.red.name, resumeBlackName: rec.black.name,
           };
           if (rec.moves.length) {
             const m = rec.moves[rec.moves.length - 1];
@@ -939,27 +939,23 @@ function route(conn, raw) {
         }
       }
       if (!room.resuming) { conn.send(JSON.stringify({ t: 'error', error: '房间不是暂停对局' })); break; }
-      // 只有存档里的两个昵称可进（第三方一律拒绝，哪怕还剩空位）
-      if (room.resumeNames && room.resumeNames[0] !== name && room.resumeNames[1] !== name) {
-        conn.send(JSON.stringify({ t: 'error', error: '这局不是你俩的对局' })); break;
-      }
-      const occupiedRed = room.red && room.red.name === name;
-      const occupiedBlack = room.black && room.black.name === name;
-      if (!occupiedRed && !occupiedBlack) {
+      // 座位按存档里的红/黑昵称固定：谁先恢复都不影响颜色（红名→红位，黑名→黑位，其他人拒绝）
+      const seat = room.resumeRedName === name ? 1 : room.resumeBlackName === name ? -1 : 0;
+      if (!seat) { conn.send(JSON.stringify({ t: 'error', error: '这局不是你俩的对局' })); break; }
+      let myPlayer = seat === 1 ? room.red : room.black;
+      if (myPlayer) {
+        // 已入座（刷新/重连）：沿用原 player id，只换连接
+        if (seat === 1) room.redConn = conn; else room.blackConn = conn;
+      } else {
         const idErr = identityError(msg);
         if (idErr) { conn.send(JSON.stringify({ t: 'error', error: idErr })); break; }
-        const player = { id: newPlayerId(), name, avatar: pickAvatar((userStore.get(name) || {}).avatar) };
-        if (!room.red) { room.red = player; room.redConn = conn; }
-        else if (!room.black) { room.black = player; room.blackConn = conn; }
-        else { conn.send(JSON.stringify({ t: 'error', error: '房间已满' })); break; }
-      } else {
-        const s = occupiedRed ? 1 : -1;
-        if (s === 1) room.redConn = conn; else room.blackConn = conn;
+        myPlayer = { id: newPlayerId(), name, avatar: pickAvatar((userStore.get(name) || {}).avatar) };
+        if (seat === 1) { room.red = myPlayer; room.redConn = conn; }
+        else { room.black = myPlayer; room.blackConn = conn; }
       }
-      const myPlayer = (room.red && room.red.name === name) ? room.red : room.black;
       conn.playerId = myPlayer.id;
       conn.roomId = room.id;
-      playerMap.set(myPlayer.id, { room: room.id, seat: seatOf(room, myPlayer.id) });
+      playerMap.set(myPlayer.id, { room: room.id, seat });
       conn.send(JSON.stringify(Object.assign(roomSnapshot(room), { t: 'resumed', you: myPlayer.id })));
       if (room.red && room.black && room.redConn && room.blackConn) {
         enterReadying(room, false);
