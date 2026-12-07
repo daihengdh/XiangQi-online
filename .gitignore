@@ -25,5 +25,10 @@ tools/cloudflared.exe
 users.db
 users.db-journal
 
+# 暂停对局存档与 GUI 测试截图（运行时生成）
+rooms-store.json
+rooms-store.json.tmp
+gui-test-screenshots/
+
 # Python 缓存（tools 临时产物）
 __pycache__/
