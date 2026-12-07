@@ -743,6 +743,25 @@ function route(conn, raw) {
       broadcast(room, { t: 'chat', from: name, seat, text });
       break;
     }
+    case 'action': {
+      const room = rooms.get(conn.roomId);
+      if (!room || room.status !== 'playing') break;
+      const seat = seatOf(room, conn.playerId);
+      if (!seat) break;
+      const kind = String(msg.kind || '');
+      if (kind !== 'water' && kind !== 'tomato' && kind !== 'egg') break;
+      room.actionCd = room.actionCd || {};
+      const key = conn.playerId + ':' + kind;
+      const now = Date.now();
+      if ((room.actionCd[key] || 0) > now) break;   // 5 秒冷却（服务端强制）
+      room.actionCd[key] = now + 5000;
+      broadcast(room, {
+        t: 'action', kind,
+        seat,
+        from: seat === 1 ? room.red.name : room.black.name,
+      });
+      break;
+    }
     case 'resign': {
       const room = rooms.get(conn.roomId);
       if (!room || room.status !== 'playing') break;

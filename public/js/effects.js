@@ -193,7 +193,114 @@
     setTimeout(() => div.remove(), 2000);
   }
 
+  /* 互动动作：泼水 / 番茄 / 鸡蛋（1.6s，canvas 粒子，不碰棋盘）
+   * 目标点：顶部居中对方头像区；从自己一侧抛出，命中后溅开 */
+  const ACTION_STYLE = {
+    water:  { main: '#4fc3f7', sub: '#b3e5fc', n: 90, spMin: 4, spMax: 11, grav: 0.34, rMin: 2, rMax: 6, arc: 100 },
+    tomato: { main: '#e53935', sub: '#ff8a80', n: 70, spMin: 6, spMax: 13, grav: 0.5,  rMin: 2.5, rMax: 7, arc: 70 },
+    egg:    { main: '#f2b10a', sub: '#fff8dc', n: 80, spMin: 3, spMax: 9,  grav: 0.42, rMin: 2.5, rMax: 8, arc: 85, edge: 'rgba(150,105,10,.6)' },
+  };
+
+  function action(kind, seat) {
+    const l = layer();
+    if (!l) return;
+    const st = ACTION_STYLE[kind] || ACTION_STYLE.water;
+    const cv = document.createElement('canvas');
+    cv.width = window.innerWidth; cv.height = window.innerHeight;
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    l.appendChild(cv);
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    // 对方头像大致在顶部居中（棋盘上方玩家条）
+    const tx = W / 2, ty = 120;
+    // 出手点：自己一侧（下方）
+    const sx = W / 2, sy = H * 0.72;
+    const FLY = 0.55;           // 飞行时间（秒）
+    const parts = [];
+    let burst = false;
+    const t0 = performance.now();
+
+    (function frame(now) {
+      const el = (now - t0) / 1000;
+      if (el > 1.6) { cv.remove(); return; }
+      ctx.clearRect(0, 0, W, H);
+
+      if (el < FLY) {
+        // 抛物线：起点 → 对方头像区
+        const k = el / FLY;
+        const x = sx + (tx - sx) * k;
+        const y = sy + (ty - sy) * k - Math.sin(Math.PI * k) * st.arc;
+        if (kind === 'water') {
+          // 水柱尾迹
+          for (let i = 0; i < 8; i++) {
+            const kk = Math.max(0, k - i * 0.045);
+            const px = sx + (tx - sx) * kk;
+            const py = sy + (ty - sy) * kk - Math.sin(Math.PI * kk) * st.arc;
+            ctx.globalAlpha = 0.55 * (1 - i / 8);
+            ctx.fillStyle = st.sub;
+            ctx.beginPath(); ctx.arc(px, py, 7 - i * 0.6, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.globalAlpha = 0.95; ctx.fillStyle = st.main;
+          ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
+        } else if (kind === 'tomato') {
+          // 红番茄 + 高光 + 绿蒂
+          ctx.globalAlpha = 1; ctx.fillStyle = st.main;
+          ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = st.sub;
+          ctx.beginPath(); ctx.arc(x - 3, y - 3, 2.6, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#4caf50';
+          ctx.beginPath();
+          ctx.moveTo(x, y - 8); ctx.lineTo(x + 6, y - 13); ctx.lineTo(x + 1, y - 10);
+          ctx.closePath(); ctx.fill();
+        } else {
+          // 鸡蛋：蛋白椭圆 + 蛋黄（浅色盘面上加描边保证可见）
+          ctx.globalAlpha = 1; ctx.fillStyle = st.sub;
+          ctx.beginPath(); ctx.ellipse(x, y, 7.5, 10, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = st.edge; ctx.lineWidth = 1; ctx.stroke();
+          ctx.fillStyle = st.main;
+          ctx.beginPath(); ctx.arc(x, y + 1, 4.5, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (!burst) {
+        burst = true;
+        // 命中：在目标点炸开粒子
+        for (let i = 0; i < st.n; i++) {
+          const a = (Math.random() - 0.5) * Math.PI;
+          const sp = st.spMin + Math.random() * (st.spMax - st.spMin);
+          parts.push({
+            x: tx + (Math.random() - 0.5) * 80,
+            y: ty + (Math.random() - 0.5) * 40,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp - 3,
+            r: st.rMin + Math.random() * (st.rMax - st.rMin),
+            life: 1,
+            c: Math.random() < 0.35 ? st.sub : st.main,
+          });
+        }
+      }
+
+      if (burst) {
+        for (const p of parts) {
+          p.x += p.vx; p.y += p.vy; p.vy += st.grav; p.life -= 0.013;
+          if (p.life <= 0) continue;
+          ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.c;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+          if (st.edge) { ctx.strokeStyle = st.edge; ctx.lineWidth = 1; ctx.stroke(); }
+        }
+        // 命中冲击圈
+        const eb = el - FLY;
+        if (eb < 0.5) {
+          ctx.globalAlpha = 0.5 * (1 - eb * 2);
+          ctx.strokeStyle = st.main; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.arc(tx, ty, 30 + eb * 130, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+      requestAnimationFrame(frame);
+    })(t0);
+  }
+
   root.FX = {
-    clear, banner, slash, ripple, mate, result, emojiBubble, MATE_STYLES,
+    clear, banner, slash, ripple, mate, result, emojiBubble, action, MATE_STYLES,
   };
 })(window);

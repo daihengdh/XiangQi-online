@@ -109,6 +109,7 @@
     }
     move(from, to) { this.send({ t: 'move', from, to }); }
     chat(text) { this.send({ t: 'chat', text }); }
+    action(kind) { this.send({ t: 'action', kind }); }
     resign() { this.send({ t: 'resign' }); }
     drawOffer() { this.send({ t: 'draw' }); }
     drawAccept(accept) { this.send({ t: 'draw', accept: !!accept }); }

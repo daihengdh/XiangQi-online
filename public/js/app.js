@@ -1688,6 +1688,28 @@
         bar.appendChild(b);
       });
     })();
+
+    /* 互动动作条：泼水 / 番茄 / 鸡蛋（5 秒本地冷却，服务端同样强制） */
+    (function bindActionBar() {
+      const cd = {};
+      document.querySelectorAll('#action-bar button').forEach(btn => {
+        btn.onclick = () => {
+          const kind = btn.dataset.act;
+          if (G.mode !== 'pvp' || !G.net || !G.net.connected) return;
+          if (cd[kind] && cd[kind] > Date.now()) return;
+          SFX.S.click();
+          G.net.action(kind);
+          cd[kind] = Date.now() + 5000;
+          btn.disabled = true;
+          const old = btn.textContent;
+          const iv = setInterval(() => {
+            const left = Math.ceil((cd[kind] - Date.now()) / 1000);
+            if (left <= 0) { clearInterval(iv); btn.disabled = false; btn.textContent = old; }
+            else btn.textContent = old.replace(/^\S+\s/, '') + ' ' + left + 's';
+          }, 200);
+        };
+      });
+    })();
   }
 
   function startPvp(action, room) {
@@ -1933,6 +1955,7 @@
         FX.emojiBubble(t);
       }
     });
+    net.on('action', (m) => FX.action(m.kind, m.seat));
     net.on('draw-offer', (m) => {
       if (m.from === net.myId) { chatSys('已发出求和请求'); return; }
       SFX.S.ask();

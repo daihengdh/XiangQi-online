@@ -226,6 +226,15 @@ body {
 }
 .emoji-bar button:hover { background: #ffefc0; }
 
+/* 互动动作条（联机聊天列内）：泼水 / 番茄 / 鸡蛋 */
+.action-bar { display: flex; gap: 6px; margin-top: 8px; }
+.action-bar button {
+  flex: 1; font: inherit; font-size: 13.5px; padding: 7px 0; border-radius: 8px; cursor: pointer;
+  background: linear-gradient(180deg, #6b4a26, #4a3115); color: #f5e7c5; border: 1px solid #9a7038;
+}
+.action-bar button:hover:not(:disabled) { filter: brightness(1.18); }
+.action-bar button:disabled { opacity: .5; cursor: default; }
+
 /* 三栏时中屏收窄右侧面板与间距，保证 1280 宽桌面不出横向滚动条 */
 @media (max-width: 1400px) and (min-width: 901px) {
   #scene-game { gap: 16px; padding: 14px 16px; }
