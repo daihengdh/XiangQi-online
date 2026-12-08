@@ -232,6 +232,11 @@
       const r = XQJ.makeJ(G.st, m);
       flip = r.flip;
       if (know) jieqiRecordKnowledge(know, moverSide, preHiddenFrom, preHiddenTo, preCapTrue, flip);
+      /* 玩家吃暗子：被吃暗子的真实身份只告知吃方（PVE 聊天面板不可见，用 toast 提示；
+       * AI 吃子的身份已记入 AI 知识集，不打扰玩家） */
+      if (preHiddenTo && preCapTrue && moverSide === G.mySeat) {
+        setTimeout(() => showHintToast('🎯 你吃掉了暗子：<b>' + XQ.pieceChar(preCapTrue) + '</b>', 6000), 260);
+      }
     } else {
       XQ.make(G.st, m);
     }
@@ -248,6 +253,7 @@
     }
     redraw({ animate: true, captured: cap });
     if (flip) setTimeout(() => board.flashFlip(to), 220);   // 金环必须在本着唯一一次 animate setState 之后
+    clearJieqiHintUI();   // 走子后收起支招箭头 / 看子水印 / 「支招中」提示（普通象棋也清箭头）
 
     // 音效与特效
     const toXY = board.xy(to);
@@ -346,16 +352,18 @@
       onClick: () => { SFX.S.click(); $('btn-back').click(); },
     });
 
+    // 揭棋的「六十回合」含翻子在内不计，文案说明无吃子也无翻子（普通象棋不改）
+    const subText = (reason === 'sixty' && G.gameType === 'jieqi') ? '六十回合无吃子无翻子' : null;
     setTimeout(() => {
       if (reason === 'checkmate') {
         // 绝杀全屏演出（按杀法分类：重炮！！/ 马后炮！！…）
         SFX.S.mate();
         FX.mate(winner, mateType);
         if (mateType) FX.banner(mateType + '！！', { cls: 'check', hold: 1400 });
-        setTimeout(() => FX.result(winner, reason, mateType, buttons), 2000);
+        setTimeout(() => FX.result(winner, reason, mateType, buttons, subText), 2000);
         setTimeout(() => (myWin ? SFX.S.win() : SFX.S.lose()), 2000);
       } else {
-        FX.result(winner, reason, null, buttons);
+        FX.result(winner, reason, null, buttons, subText);
         if (reason === 'stalemate') FX.banner('困毙', { hold: 1200 });
         myWin ? SFX.S.win() : SFX.S.lose();
       }
@@ -505,7 +513,23 @@
       if (!legalNow.length) return;
       let pick = null, best = 0;
       for (const [mv, v] of votes) { if (v > best) { best = v; pick = mv; } }   // 票同取先到
-      if (pick == null || !legalNow.includes(pick)) pick = legalNow[(Math.random() * legalNow.length) | 0];
+      if (pick == null || !legalNow.includes(pick)) {
+        /* 全票非法/无票（采样世界与真实暗子分布不符）：先在「真实有效棋面」（暗子=占位角色）
+         * 上让内置引擎找标准着法；标准着法 ⊆ 揭棋合法着法，避免 AI 回合退化成纯随机着。 */
+        const r = await aiWorkerCall(G.st, 5, 1200, 12).catch(() => null);
+        if (G.jqAIEpoch !== epoch || G.over || G.mode !== 'pve' || G.gameType !== 'jieqi' || G.st.turn !== G.aiSeat) return;
+        if (r && r.move) {
+          const mv = (r.move.from << 7) | r.move.to;
+          if (XQJ.legalMovesJ(G.st).includes(mv)) {
+            pick = mv;
+          }
+        }
+        if (pick == null) {   // 兜底（引擎也失败/不合法，几乎不触发）：随机合法着
+          const ms = XQJ.legalMovesJ(G.st);
+          if (!ms.length) return;
+          pick = ms[(Math.random() * ms.length) | 0];
+        }
+      }
       const ok = applyMove(XQ.mFrom(pick), XQ.mTo(pick));
       if (ok && !G.over) setTimeout(() => maybeJieqiAI(), 300);
     } finally {
@@ -2295,6 +2319,8 @@
       startLocalClock();
     });
     net.on('move', (m) => {
+      board.clearHint();   // 新一步到来：旧的支招箭头 / 看子水印作废
+      hideJieqiPeek();
       if (G.gameType === 'jieqi') {
         /* 揭棋：客户端不持有 layout，本地乐观更新会把翻开子显示成占位角色（错身份），
          * 所以联机揭棋不做乐观走子，一律等服务端广播后整张 hidden + FEN 重建。
@@ -2805,6 +2831,14 @@
     if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
   }
 
+  /* 走子后收起支招残留：棋盘箭头、D 看子水印、「支招中」提示（局面已变，结果作废） */
+  function clearJieqiHintUI() {
+    board.clearHint();
+    hideJieqiPeek();
+    const el = $('hint-toast');
+    if (el && /支招中/.test(el.innerHTML)) el.style.display = 'none';
+  }
+
   /* 2 秒水印：在棋盘上叠加每个暗子格的真实字，只读不改状态。
    * layout 可显式传入（联机 peek 回包，仅请求者本人收到）；缺省用 PVE 本机 layout。
    * 只画 hidden==1 的格子：已翻开的明子不再打身份水印。 */
@@ -2944,7 +2978,7 @@
     if (jieqiHintBusy) return;
     jieqiHintBusy = true;
     const fen = XQ.toFEN(G.st);
-    showHintToast('🤖 按占位角色支招中…', 60000);
+    showHintToast('🤖 按占位角色支招中…', 10000);
     try {
       const r = await aiWorkerCall(G.st, 5, 1500);
       if (!r || !r.move) { showHintToast('支招失败，再试一次', 3000); return; }
@@ -2962,6 +2996,8 @@
       SFX.S.ask();
     } finally {
       jieqiHintBusy = false;
+      const el = $('hint-toast');   // 局面已变/出错：收起「支招中」（结果提示不含此文案，不受影响）
+      if (el && /支招中/.test(el.innerHTML)) el.style.display = 'none';
     }
   }
 

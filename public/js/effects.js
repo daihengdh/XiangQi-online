@@ -157,15 +157,16 @@
     setTimeout(() => { seal.remove(); glow.remove(); }, 2300);
   }
 
-  /* 胜负结算面板：红方胜/黑方胜/和棋 + 杀法副标题 + 操作按钮 */
-  function result(winner, reason, mateType, buttons) {
+  /* 胜负结算面板：红方胜/黑方胜/和棋 + 杀法副标题 + 操作按钮
+   * subText：调用方覆盖副标题（如揭棋「六十回合无吃子无翻子」），缺省走通用文案表 */
+  function result(winner, reason, mateType, buttons, subText) {
     const texts = { 1: '红方胜', [-1]: '黑方胜', 0: '和棋' };
     const reasons = { checkmate: '绝杀', stalemate: '困毙', resign: '认输', timeout: '超时', agreement: '协议和棋', sixty: '六十回合无吃子', bare: '双方仅剩将帅', abandon: '对方离开' };
     const l = layer();
     if (!l) return;
     const box = document.createElement('div');
     box.className = 'fx-result' + (winner === 0 ? ' fx-result-draw' : '');
-    const sub = mateType ? ('绝杀 · ' + mateType) : (reasons[reason] || reason);
+    const sub = mateType ? ('绝杀 · ' + mateType) : (subText || reasons[reason] || reason);
     box.innerHTML =
       '<div class="fx-result-title">' + texts[winner] + '</div>' +
       '<div class="fx-result-reason">' + sub + '</div>' +
