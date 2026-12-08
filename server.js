@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const XQ = require(path.join(__dirname, 'public/js/rules.js'));
+const XQJ = require(path.join(__dirname, 'public/js/rules-jieqi.js'));
 
 const PORT = +(process.argv[2] || process.env.PORT || 8080);
 const PUBLIC = path.join(__dirname, 'public');
