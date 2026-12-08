@@ -10,6 +10,14 @@
   const PIECE_R = 28;            // 棋子半径
   const COLS = '九八七六五四三二一'; // 从左到右（黑方视角时反向）
 
+  /* 暗置位图快照（90 格）：只用于判断「这一步之前哪个格子是暗子」，
+   * 因为手工走子后 hidden 与 st.jq.hidden 是同一份数组、已经就地翻开了 */
+  function copyHidden(h) {
+    if (!h) return null;
+    if (typeof h.slice === 'function') return h.slice();
+    return null;   // 普通对象/数组以外的形态不推断，照位图直接绘制
+  }
+
   class Board {
     constructor(canvas) {
       this.canvas = canvas;
@@ -23,6 +31,9 @@
       this.checkSquare = null;   // 被将军的将
       this.animQueue = [];
       this.piecePos = null;      // sq → {x,y} 当前显示位置（用于动画）
+      this.hidden = null;        // 90 格暗置位图（揭棋）；null=全明
+      this._hiddenSnap = null;   // 上一手的暗置位图副本（判断飞行中的翻开子）
+      this._flip = null;         // 翻子金环动画 { sq, t0, DUR }
       this.locked = false;       // 锁定交互（动画中/非本方回合）
       this.hitMap = [];          // 点击命中棋子
       this.buildPositions();
@@ -47,6 +58,10 @@
     setState(state, opts) {
       opts = opts || {};
       this.state = state;
+      // 暗置位图：90 格，1=暗子（画背面）。opts.hidden 传 null 显式清空；缺省沿用（兼容旧的二段式 setState），
+      // 但普通局面（无 st.jq）自动清空，避免揭棋之后再下普通棋残留背面
+      if (opts.hidden !== undefined) this.hidden = opts.hidden || null;
+      else if (!state || !state.jq) this.hidden = null;
       if (opts.flipped !== undefined) {
         this.flipped = opts.flipped;
         this.buildPositions();
@@ -56,16 +71,24 @@
       this.selected = null;
       this.squares = [];
       if (opts.animate && opts.lastMove) {
-        this.animateMove(opts.lastMove.from, opts.lastMove.to, opts.captured);
+        // 暗子翻开的那一步：起手时是暗子、落点已是明子（hidden 已被 makeJ 就地改写），
+        // 用上一次渲染的位图快照判断「飞行的这枚子原本是暗的」，途中仍画背面
+        let dark = opts.dark;
+        if (dark === undefined) {
+          const f = opts.lastMove.from, t = opts.lastMove.to;
+          dark = !!(this.hidden && this._hiddenSnap && this._hiddenSnap[f] && !this.hidden[t]);
+        }
+        this.animateMove(opts.lastMove.from, opts.lastMove.to, opts.captured, dark);
       } else {
         this.piecePos = null;
         this.render();
       }
+      this._hiddenSnap = copyHidden(this.hidden);
     }
 
-    /* 播放一步动画：from → to，被吃子淡出。
+    /* 播放一步动画：from → to，被吃子淡出。dark=途中按暗子背面绘制（翻开时使用）。
      * 定时器驱动（rAF 不可用/后台节流时仍能完成并落定） */
-    animateMove(from, to, captured) {
+    animateMove(from, to, captured, dark) {
       const p = this.state.board[to];
       const start = this.xy(from), end = this.xy(to);
       if (!this.piecePos) this.piecePos = new Map();
@@ -75,8 +98,10 @@
       }
       this.piecePos.set(to, start);
       const t0 = Date.now(), DUR = 220;
-      const capInfo = captured ? { sq: to, piece: captured, alpha: 1 } : null;
-      this.anim = { from, to, t0, DUR, capInfo };
+      const capInfo = captured
+        ? { sq: to, piece: captured, alpha: 1, dark: !!(this._hiddenSnap && this._hiddenSnap[to]) }
+        : null;
+      this.anim = { from, to, t0, DUR, capInfo, dark: !!dark };
       const tick = () => {
         if (!this.anim) return;
         this.animFrame(Date.now());
@@ -112,6 +137,7 @@
       this.drawHighlights(ctx);
       this.drawHint(ctx);
       this.drawPieces(ctx);
+      this.drawFlip(ctx);
     }
 
     drawBoard(ctx) {
@@ -318,21 +344,129 @@
         const p = b[sq];
         if (p === 0) continue;
         const base = this.piecePos ? (this.piecePos.get(sq) || this.xy(sq)) : this.xy(sq);
-        // 被吃棋子的淡出
-        let alpha = 1;
-        if (this.anim && this.anim.capInfo && this.anim.capInfo.sq === sq && this.state.board[sq] === 0) {
-          alpha = this.anim.capInfo.alpha;
-        } else if (this.anim && this.anim.capInfo && this.anim.capInfo.sq === sq) {
-          // 目标格上已有新子，被吃子的残影画在新子下面
-          this.drawPiece(ctx, this.anim.capInfo.piece, base.x, base.y, this.anim.capInfo.alpha);
+        // 被吃棋子的淡出残影（目标格上已换成新子，旧子画在下面；原来是暗子就画背面）
+        if (this.anim && this.anim.capInfo && this.anim.capInfo.sq === sq) {
+          const cap = this.anim.capInfo;
+          if (cap.dark) this.drawPieceBack(ctx, base.x, base.y, cap.alpha);
+          else this.drawPiece(ctx, cap.piece, base.x, base.y, cap.alpha);
         }
-        if (this.anim && this.anim.to === sq && this.piecePos && this.piecePos.get(sq)) {
-          // 动画中的棋子（含落子阴影）
-          this.drawPiece(ctx, p, this.piecePos.get(sq).x, this.piecePos.get(sq).y, 1, true);
+        const flying = !!(this.anim && this.anim.to === sq && this.piecePos && this.piecePos.get(sq));
+        // 暗子（或正在飞行的翻开子）：画背面「？」，不透露兵种
+        if ((this.hidden && this.hidden[sq]) || (flying && this.anim.dark)) {
+          this.drawPieceBack(ctx, base.x, base.y, 1, flying);
           continue;
         }
-        this.drawPiece(ctx, p, base.x, base.y, alpha);
+        if (flying) {
+          // 动画中的棋子（含落子阴影）
+          this.drawPiece(ctx, p, base.x, base.y, 1, true);
+          continue;
+        }
+        this.drawPiece(ctx, p, base.x, base.y, 1);
       }
+    }
+
+    /* 暗子背面：同尺寸木色圆盘 + 内圈刻线 + 中央「？」（不调 XQ.pieceChar，避免透出兵种） */
+    drawPieceBack(ctx, x, y, alpha, lifting) {
+      const r = PIECE_R;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // 阴影（与明子同一套参数）
+      ctx.save();
+      ctx.globalAlpha = alpha * (lifting ? 0.45 : 0.3);
+      ctx.fillStyle = '#3a2410';
+      ctx.beginPath();
+      ctx.ellipse(x + 2, y + 5, r, r * 0.92, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 侧面厚度
+      ctx.beginPath(); ctx.arc(x, y + 2, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#a8813f';
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.fill();
+      ctx.globalAlpha = alpha;
+
+      // 盘面：比明子偏深的陈木色，一眼能区分「未翻开」
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+      g.addColorStop(0, '#e3c088');
+      g.addColorStop(0.72, '#c9a05c');
+      g.addColorStop(1, '#9c7434');
+      ctx.fillStyle = g;
+      ctx.fill();
+
+      // 内圈刻线
+      ctx.beginPath(); ctx.arc(x, y, r - 3, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(90,58,20,.85)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, r - 6.5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(90,58,20,.4)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      // 中央「？」
+      ctx.fillStyle = '#5a3a14';
+      ctx.font = '700 27px "KaiTi", "STKaiti", "Noto Serif SC", "SimKai", serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('？', x, y + 1);
+      ctx.restore();
+    }
+
+    /* 翻子高亮：落点扩散金环 + 轻微缩放，400ms 后自动收尾 */
+    flashFlip(sq) {
+      if (sq == null || sq < 0 || sq > 89) return;
+      this._flip = { sq, t0: performance.now(), DUR: 400 };
+      this.render();
+      if (this._flipTimer) { clearTimeout(this._flipTimer); this._flipTimer = null; }
+      const tick = () => {
+        this._flipTimer = null;
+        const f = this._flip;
+        if (!f) return;
+        const left = f.t0 + f.DUR - performance.now();
+        if (left <= 0) {
+          this._flip = null;
+          this.render();
+          return;
+        }
+        if (!this.anim) this.render();     // 走子动画期间由 animFrame 驱动重绘
+        this._flipTimer = setTimeout(tick, Math.min(30, left));
+      };
+      this._flipTimer = setTimeout(tick, 30);
+    }
+
+    drawFlip(ctx) {
+      const f = this._flip;
+      if (!f) return;
+      const t = Math.min(1, Math.max(0, (performance.now() - f.t0) / f.DUR));
+      const ease = 1 - Math.pow(1 - t, 3);
+      const { x, y } = this.xy(f.sq);
+      ctx.save();
+
+      // 光晕
+      const gg = ctx.createRadialGradient(x, y, PIECE_R * 0.3, x, y, PIECE_R + 26);
+      gg.addColorStop(0, `rgba(255,215,90,${0.45 * (1 - t)})`);
+      gg.addColorStop(1, 'rgba(255,215,90,0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(x, y, PIECE_R + 26, 0, Math.PI * 2); ctx.fill();
+
+      // 扩散金环
+      ctx.beginPath(); ctx.arc(x, y, PIECE_R - 2 + 26 * ease, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,200,60,${0.85 * (1 - t)})`;
+      ctx.lineWidth = 1.2 + 4 * (1 - t);
+      ctx.shadowColor = 'rgba(255,190,40,.9)';
+      ctx.shadowBlur = 14 * (1 - t);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // 微缩放高亮圈（先胀后落）
+      const k = 1 + 0.1 * Math.sin(Math.PI * Math.min(1, t * 1.6));
+      ctx.beginPath(); ctx.arc(x, y, PIECE_R * k, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,236,150,${0.9 * (1 - t * 0.7)})`;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
     }
 
     drawPiece(ctx, p, x, y, alpha, lifting) {
