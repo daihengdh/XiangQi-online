@@ -3,11 +3,14 @@
 (function (root) {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const XQ = root.XQ, FX = root.FX, SFX = root.SFX, Stats = root.Stats;
+  const XQ = root.XQ, XQJ = root.XQJ, FX = root.FX, SFX = root.SFX, Stats = root.Stats;
 
   /* ---------- 全局状态 ---------- */
   const G = {
     mode: 'lobby',          // lobby | pve | pvp | endgame
+    gameType: 'chess',      // chess | jieqi（揭棋复用 pve/pvp 模式）
+    jq: null,               // 揭棋本机真相：{hidden, layout, know, knowStack}（PVE 持有；hidden 与 st.jq.hidden 同一份）
+    pendingGameType: null,  // 揭棋入口点「联机对战」时置 'jieqi'，联机流程（Task 5）消费
     st: XQ.stateFromFEN(XQ.START_FEN),
     mySeat: 1,              // 1红 -1黑（人机模式下我的执子）
     aiSeat: -1,
@@ -26,6 +29,7 @@
     myAvatar: localStorage.getItem('xq-avatar') || '', // 联机我的头像 emoji
     oppAvatar: '',          // 联机对方头像 emoji
     thinkToken: 0,          // 作废中的 AI 计算
+    jqAIEpoch: 0,           // 揭棋 PIMC 采样批次代号（悔棋/重开时作废旧批次）
     suggestToken: 0,        // 作废中的线下支招计算
     pendingConfirm: null,   // 'draw' | 'undo' | 'pause'
     clocks: { red: 900000, black: 900000 },
@@ -81,11 +85,17 @@
     $(name === 'lobby' ? 'scene-lobby' : 'scene-game').classList.add('active');
     $('btn-back').style.display = name === 'lobby' ? 'none' : '';
     setTimeout(fitBoard, 0);
-    /* 联机模式不显示「支招」按钮（支招走 H 快捷键，见 pvpHint；其他模式保留按钮） */
-    $('btn-hint').style.display = (name === 'game' && G.mode === 'pvp') ? 'none' : '';
+    const jq = name === 'game' && G.gameType === 'jieqi';
+    /* 联机模式不显示「支招」按钮（支招走 H 快捷键，见 pvpHint；其他模式保留按钮）；
+     * 揭棋不显示支招/沙盘（H 键支招走本机全知流程） */
+    $('btn-hint').style.display = (name === 'game' && (G.mode === 'pvp' || jq)) ? 'none' : '';
+    $('btn-sandbox').style.display = jq ? 'none' : '';
     /* 「暂停」只在联机对局里出现（人机/线下/残局没有可恢复的对手） */
     $('btn-pause').style.display = (name === 'game' && G.mode === 'pvp') ? '' : 'none';
-    $('mode-tag').textContent = name === 'lobby' ? '大厅' : (G.mode === 'pve' ? '人机对战' : G.mode === 'endgame' ? '残局闯关' : G.mode === 'offline' ? '线下对战' : '局域网联机');
+    $('mode-tag').textContent = name === 'lobby' ? '大厅'
+      : (G.mode === 'pve' ? (G.gameType === 'jieqi' ? '揭棋 · 人机' : '人机对战')
+        : G.mode === 'endgame' ? '残局闯关'
+        : G.mode === 'offline' ? '线下对战' : '局域网联机');
     if (name === 'lobby') renderMyGames();
   }
 
@@ -112,11 +122,12 @@
 
   function updatePlayerInfo() {
     if (G.mode === 'pve' || G.mode === 'endgame') {
-      const lvName = Engine.LEVELS[G.aiLevel].name;
+      const jq = G.gameType === 'jieqi';
+      const lvName = jq ? (JIEQI_LEVELS[G.aiLevel] || JIEQI_LEVELS[2]).name : Engine.LEVELS[G.aiLevel].name;
       $('me-name').textContent = '你' + (G.mySeat === 1 ? '（红）' : '（黑）');
-      $('me-sub').textContent = '执' + (G.mySeat === 1 ? '红先行' : '黑后行');
+      $('me-sub').textContent = '执' + (G.mySeat === 1 ? '红先行' : '黑后行') + (jq ? ' · 暗子落子揭晓' : '');
       $('opp-name').textContent = 'AI · ' + lvName;
-      $('opp-sub').textContent = '棋力：' + '★'.repeat(G.aiLevel) + '☆'.repeat(5 - G.aiLevel);
+      $('opp-sub').textContent = '棋力：' + '★'.repeat(G.aiLevel) + '☆'.repeat((jq ? 3 : 5) - G.aiLevel) + (jq ? ' · 揭棋' : '');
       $('me-clock').textContent = '∞';
       $('opp-clock').textContent = '∞';
     } else if (G.mode === 'offline') {
@@ -162,17 +173,23 @@
   }
 
   function redraw(moveOpts) {
-    const checkSq = XQ.inCheck(G.st, G.st.turn)
+    const jq = G.gameType === 'jieqi' && G.st.jq;
+    const checkSq = (jq ? XQJ.inCheckJ(G.st, G.st.turn) : XQ.inCheck(G.st, G.st.turn))
       ? (G.st.turn === 1 ? G.st.kings[0] : G.st.kings[1]) : null;
     board.setState(G.st, Object.assign({
       flipped: G.mySeat === -1,
       checkSquare: checkSq,
       lastMove: G.lastMove,
+      // 接线契约：必须传 st.jq.hidden 这一份活数组（makeJ 翻子就地改写，渲染才能同步）
+      hidden: jq ? G.st.jq.hidden : null,
     }, moveOpts || {}));
   }
 
   /* ---------- 对局流程 ---------- */
   function resetGame() {
+    G.gameType = 'chess';
+    G.jq = null;
+    hideJieqiPeek();
     G.st = XQ.stateFromFEN(XQ.START_FEN);
     G.notations = [];
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
@@ -192,19 +209,34 @@
   function applyMove(from, to, opts) {
     opts = opts || {};
     const m = XQ.encode(from, to);
-    const legal = XQ.legalMoves(G.st);
+    const jq = G.gameType === 'jieqi' && G.st && G.st.jq;
+    const legal = jq ? XQJ.legalMovesJ(G.st) : XQ.legalMoves(G.st);
     if (!legal.includes(m)) return false;
-    const notation = XQ.moveToChinese(G.st, m);
+    // 记谱必须取「走子前」局面（make 之后 turn/棋盘已变）
+    const notation = jq ? XQJ.moveToChineseJ(G.st, m) : XQ.moveToChinese(G.st, m);
     const cap = G.st.board[to];
     const mover = (G.st.turn === G.mySeat) ? 'me' : 'opp';
     const fenBefore = (G.mode === 'offline') ? XQ.toFEN(G.st) : null;
     const pieceChar = (G.mode === 'offline') ? XQ.pieceChar(G.st.board[from]) : '';
-    XQ.make(G.st, m);
+    let flip = 0;
+    if (jq) {
+      /* 揭棋：走子前先记下暗置信息，供 AI 知识集（翻出的身份公开 / 吃暗子的身份只有吃方知道） */
+      const know = G.jq && G.jq.know;
+      const preHiddenFrom = G.st.jq.hidden[from], preHiddenTo = G.st.jq.hidden[to];
+      const preCapTrue = preHiddenTo ? ((G.jq && G.jq.layout && G.jq.layout[to]) || G.st.board[to]) : 0;
+      const moverSide = G.st.turn;
+      if (know) G.jq.knowStack.push(jieqiKnowSnapshot(know));
+      const r = XQJ.makeJ(G.st, m);
+      flip = r.flip;
+      if (know) jieqiRecordKnowledge(know, moverSide, preHiddenFrom, preHiddenTo, preCapTrue, flip);
+    } else {
+      XQ.make(G.st, m);
+    }
     G.notations.push(notation);
     G.lastMove = { from, to };
 
-    const st1 = XQ.status(G.st);
-    const checked = st1.over ? false : XQ.inCheck(G.st, G.st.turn);
+    const st1 = jq ? XQJ.statusJ(G.st) : XQ.status(G.st);
+    const checked = st1.over ? false : (jq ? XQJ.inCheckJ(G.st, G.st.turn) : XQ.inCheck(G.st, G.st.turn));
     if (G.mode === 'offline') {
       G.offlineLog.push({
         ply: G.notations.length, mover, notation, fenBefore, from, to,
@@ -212,6 +244,7 @@
       });
     }
     redraw({ animate: true, captured: cap });
+    if (flip) setTimeout(() => board.flashFlip(to), 220);   // 金环必须在本着唯一一次 animate setState 之后
 
     // 音效与特效
     const toXY = board.xy(to);
@@ -220,7 +253,7 @@
     SFX.S.drop();
     if (cap !== 0) setTimeout(() => SFX.S.capture(), 140);
     if (st1.over) {
-      finishGame(st1.winner, st1.reason, st1.reason === 'checkmate' ? XQ.detectMateType(G.st) : null);
+      finishGame(st1.winner, st1.reason, (st1.reason === 'checkmate' && !jq) ? XQ.detectMateType(G.st) : null);
     } else if (checked) {
       setTimeout(() => { FX.banner('将军！', { cls: 'check' }); SFX.S.check(); }, 260);
     }
@@ -245,8 +278,14 @@
 
     // 战绩统计
     try {
-      if (G.mode === 'pve') Stats.recordPve(G.myName, G.aiLevel, myWin);
-      else if (G.mode === 'pvp') Stats.recordPvp(G.myName, myWin ? 'win' : (winner === 0 ? 'draw' : 'lose'));
+      if (G.mode === 'pve') {
+        if (G.gameType === 'jieqi') Stats.recordJieqi(G.myName, G.aiLevel, winner === 0 ? 'draw' : myWin);
+        else Stats.recordPve(G.myName, G.aiLevel, myWin);
+      }
+      else if (G.mode === 'pvp') {
+        if (G.gameType === 'jieqi') Stats.recordJieqi(G.myName, 0, winner === 0 ? 'draw' : myWin);
+        else Stats.recordPvp(G.myName, myWin ? 'win' : (winner === 0 ? 'draw' : 'lose'));
+      }
       else if (G.mode === 'endgame') Stats.recordEndgame(G.myName, G.egLevel, myWin);
     } catch (e) {}
 
@@ -292,7 +331,11 @@
     } else {
       buttons.push({
         text: '⚔ 再来一局', primary: true,
-        onClick: () => { SFX.S.click(); resetGame(); },
+        onClick: () => {
+          SFX.S.click();
+          if (G.gameType === 'jieqi') startJieqiPve(G.mySeat, G.aiLevel);
+          else resetGame();
+        },
       });
     }
     buttons.push({
@@ -355,6 +398,172 @@
       board.locked = false;
       console.error('AI 出错', e);
     }
+  }
+
+  /* ---------- 揭棋人机：三档 PIMC 采样 ---------- */
+  const JIEQI_LEVELS = {
+    1: { n: 2, time: 800,  depth: 6,  name: '简单' },
+    2: { n: 4, time: 1200, depth: 10, name: '普通' },
+    3: { n: 6, time: 1600, depth: 14, name: '困难' },
+  };
+  /* 每方除将帅外的 15 子构成（仕2 相2 马2 车2 炮2 兵5） */
+  const JIEQI_COMPOSITION = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 7, 7, 7];
+
+  /* AI 知识集快照（悔棋回滚用） */
+  function jieqiKnowSnapshot(know) {
+    return {
+      revealed: { 1: know.revealed[1].slice(), '-1': know.revealed[-1].slice() },
+      knownLost: { 1: know.knownLost[1].slice(), '-1': know.knownLost[-1].slice() },
+      unknownLost: { 1: know.unknownLost[1], '-1': know.unknownLost[-1] },
+    };
+  }
+
+  /* 走子后更新 AI 知识集：
+   * - 翻开的身份公开（双方都知道）
+   * - 吃掉的暗子：只有吃方知道身份；玩家吃到的暗子 AI 只知「少了一个」，不知兵种 */
+  function jieqiRecordKnowledge(know, moverSide, preHiddenFrom, preHiddenTo, preCapTrue, flip) {
+    if (preHiddenFrom && flip) know.revealed[moverSide].push(Math.abs(flip));
+    if (preHiddenTo && preCapTrue) {
+      const owner = -moverSide;
+      if (moverSide === G.aiSeat) know.knownLost[owner].push(Math.abs(preCapTrue));
+      else know.unknownLost[owner]++;
+    }
+  }
+
+  /* 该方「从未翻开的暗子」剩余兵种池 = 15 子构成 − 已翻出的真实身份 − AI 自己吃掉的暗子。
+   * 玩家吃掉的暗子身份 AI 不知道，不在这里扣除（采样时按数量随机剔除）。 */
+  function jieqiRemainingPool(know, side) {
+    const pool = JIEQI_COMPOSITION.slice();
+    const take = (t) => { const i = pool.indexOf(t); if (i >= 0) pool.splice(i, 1); };
+    for (const t of know.revealed[side]) take(t);
+    for (const t of know.knownLost[side]) take(t);
+    return pool;
+  }
+
+  /* 采一个「全明世界」：暗子按 AI 知识池随机分配真实身份，board 全真、无 hidden。
+   * 必须新建棋盘数组：绝不能改动 G.st / G.st.jq.hidden。 */
+  function sampleWorld(st, jq) {
+    const hidden = st.jq.hidden;
+    const board = st.board.slice();
+    const dark = { 1: [], '-1': [] };
+    for (let sq = 0; sq < 90; sq++) {
+      if (!hidden[sq]) continue;
+      const p = board[sq];
+      if (!p) continue;
+      dark[p > 0 ? 1 : -1].push(sq);
+    }
+    for (const side of [1, -1]) {
+      const squares = dark[side];
+      if (!squares.length) continue;
+      const pool = jieqiRemainingPool(jq.know, side);
+      // 池里包含「被玩家吃掉、身份未知」的暗子：随机剔除到与当前暗子数一致
+      while (pool.length > squares.length) pool.splice((Math.random() * pool.length) | 0, 1);
+      // 兜底（知识集与盘面不一致时不应发生）：补随机兵种
+      while (pool.length < squares.length) pool.push(JIEQI_COMPOSITION[(Math.random() * JIEQI_COMPOSITION.length) | 0]);
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0;
+        const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+      }
+      squares.forEach((sq, i) => { board[sq] = pool[i] * side; });
+    }
+    return XQ.stateFromFEN(XQ.toFEN({ board, turn: st.turn }));
+  }
+
+  /* 悔棋/重开时作废进行中的采样批次（旧批次返回后不会再落子/解锁新批次） */
+  function jieqiAbortAI() {
+    G.jqAIEpoch++;
+    board.locked = false;
+    $('ai-thinking').classList.remove('on');
+  }
+
+  async function maybeJieqiAI() {
+    if (G.gameType !== 'jieqi' || G.mode !== 'pve' || G.over || !G.jq || !G.st.jq) return;
+    if (G.st.turn !== G.aiSeat) return;
+    const cfg = JIEQI_LEVELS[G.aiLevel] || JIEQI_LEVELS[2];
+    const epoch = ++G.jqAIEpoch;
+    const legal = XQJ.legalMovesJ(G.st);
+    if (!legal.length) return;
+    board.locked = true;
+    $('opp-sub').textContent = '🤔 AI 思考中…（' + cfg.n + ' 个采样局面）';
+    const votes = new Map();
+    try {
+      for (let i = 0; i < cfg.n; i++) {
+        if (G.jqAIEpoch !== epoch || G.over || G.mode !== 'pve' || G.gameType !== 'jieqi' || G.st.turn !== G.aiSeat) return;
+        const sampled = sampleWorld(G.st, G.jq);
+        const r = await aiWorkerCall(sampled, 3, cfg.time, cfg.depth, true).catch(() => null);
+        if (G.jqAIEpoch !== epoch) return;
+        if (!r || !r.move) continue;
+        const mv = (r.move.from << 7) | r.move.to;
+        if (!legal.includes(mv)) continue;   // 采样世界的着法必须在真实揭棋局面合法
+        votes.set(mv, (votes.get(mv) || 0) + 1);
+      }
+      if (G.jqAIEpoch !== epoch || G.over || G.mode !== 'pve' || G.gameType !== 'jieqi' || G.st.turn !== G.aiSeat) return;
+      const legalNow = XQJ.legalMovesJ(G.st);
+      if (!legalNow.length) return;
+      let pick = null, best = 0;
+      for (const [mv, v] of votes) { if (v > best) { best = v; pick = mv; } }   // 票同取先到
+      if (pick == null || !legalNow.includes(pick)) pick = legalNow[(Math.random() * legalNow.length) | 0];
+      const ok = applyMove(XQ.mFrom(pick), XQ.mTo(pick));
+      if (ok && !G.over) setTimeout(() => maybeJieqiAI(), 300);
+    } finally {
+      if (G.jqAIEpoch === epoch) {
+        board.locked = false;
+        if (!G.over) updatePlayerInfo();
+      }
+    }
+  }
+
+  /* 开一局人机揭棋：本机持有真实布局（PVE 特有），hidden 与 st.jq.hidden 同一份数组 */
+  function startJieqiPve(seat, level) {
+    jieqiAbortAI();
+    hideJieqiPeek();
+    G.gameType = 'jieqi';
+    G.mode = 'pve';
+    G.pendingGameType = null;
+    G.mySeat = seat;
+    G.aiSeat = -seat;
+    G.aiLevel = level || 2;
+    const { layout, hidden } = XQJ.shuffleLayout();
+    const st = XQJ.stateFromJieqi(XQ.START_FEN, hidden, layout);
+    G.jq = {
+      hidden: st.jq.hidden,          // 与 st.jq.hidden 同一份活数组（makeJ 翻子就地改写）
+      layout: st.jq.layout,
+      know: {
+        revealed: { 1: [], '-1': [] },     // 各方已翻出的真实身份（公开信息）
+        knownLost: { 1: [], '-1': [] },    // 各方被 AI 吃掉的暗子身份（AI 看到）
+        unknownLost: { 1: 0, '-1': 0 },    // 各方被玩家吃掉的暗子数（AI 不知兵种）
+      },
+      knowStack: [],
+    };
+    G.st = st;
+    G.notations = [];
+    G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
+    G.clocks = { red: 900000, black: 900000 };
+    G.clockWarned = false;
+    G.thinkToken++; G.suggestToken++;
+    FX.clear();
+    board.clearHint();
+    hideConfirm();
+    $('ai-thinking').classList.remove('on');
+    $('ai-info').textContent = '';
+    hideEvalBar();
+    ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
+    $('ai-level-panel').style.display = 'none';
+    $('offline-panel').style.display = 'none';
+    $('net-panel').style.display = 'none';
+    setChatVisible(false);
+    $('eg-bar').classList.remove('show');
+    $('btn-draw').style.display = 'none';
+    $('btn-resign').style.display = '';
+    $('room-code-hint').textContent = '揭棋 · 人机对战';
+    setPlayerCards();
+    updatePlayerInfo();
+    showScene('game');
+    redraw();
+    renderNotation();
+    refreshClocks();
+    setTimeout(() => maybeJieqiAI(), 150);
+    setTimeout(() => FX.banner('揭棋开局 · 暗子落子揭晓', { hold: 1100 }), 80);
   }
 
   /* ---------- 线下对战辅助 ---------- */
@@ -539,6 +748,10 @@
   }
 
   function startOffline(seat, initFen, autopilotOn) {
+    jieqiAbortAI();
+    hideJieqiPeek();
+    G.gameType = 'chess';
+    G.jq = null;
     G.mode = 'offline';
     G.mySeat = seat;
     G.aiSeat = 0;
@@ -1496,7 +1709,8 @@
       if (G.st.turn !== G.mySeat) return;
       if (applyMove(from, to)) {
         board.clearSelection();
-        maybeAI();
+        if (G.gameType === 'jieqi') setTimeout(() => maybeJieqiAI(), 300);
+        else maybeAI();
       }
     } else if (G.mode === 'pvp') {
       if (G.st.turn !== G.mySeat) return;
@@ -1533,6 +1747,10 @@
       G.aiSeat = -G.mySeat;
       G.aiLevel = +$('pve-level').value;
       G.mode = 'pve';
+      G.gameType = 'chess';
+      G.jq = null;
+      G.pendingGameType = null;
+      jieqiAbortAI();
       hideEvalBar();
       $('ai-level-panel').style.display = '';
       $('offline-panel').style.display = 'none';
@@ -1572,6 +1790,29 @@
     5: '大师：全力搜索，请谨慎挑战。',
   };
 
+  /* ---------- 揭棋入口 ---------- */
+  function bindJieqiUI() {
+    $('card-jieqi').onclick = () => { SFX.S.click(); $('dialog-jieqi').classList.add('show'); };
+    $('jieqi-cancel').onclick = () => { SFX.S.click(); $('dialog-jieqi').classList.remove('show'); };
+    $('jieqi-pve-start').onclick = () => {
+      SFX.S.click();
+      $('dialog-jieqi').classList.remove('show');
+      const sel = $('jieqi-side').value;
+      const seat = sel === 'red' ? 1 : sel === 'black' ? -1 : (Math.random() < .5 ? 1 : -1);
+      startJieqiPve(seat, +$('jieqi-level').value || 2);
+    };
+    $('jieqi-pvp-start').onclick = () => {
+      SFX.S.click();
+      if (!G.loggedIn) {
+        // 弹窗遮罩在 FX 层之上：用 z-index 更高的 toast 提示，用户看得见
+        showHintToast('请先在大厅登录（输个昵称即可）· 人机揭棋免登录', 3200);
+        return;
+      }
+      $('dialog-jieqi').classList.remove('show');
+      if (openPvpDialog) openPvpDialog('jieqi');
+    };
+  }
+
   /* ---------- 联机 ---------- */
   /* ---------- 残局闯关 ---------- */
   function bindEndgameUI() {
@@ -1606,6 +1847,10 @@
   function startEndgame(levelId) {
     const lv = root.ENDGAMES.get(levelId);
     if (!lv) return;
+    jieqiAbortAI();
+    hideJieqiPeek();
+    G.gameType = 'chess';
+    G.jq = null;
     G.mode = 'endgame';
     hideEvalBar();
     G.egLevel = levelId;
@@ -1642,10 +1887,12 @@
     refreshClocks();
   }
 
+  let openPvpDialog = null;   // bindPvpUI 中赋值；揭棋入口复用它打开联机弹窗
   function bindPvpUI() {
     let roomListTimer = null;
-    $('card-pvp').onclick = () => {
-      SFX.S.click();
+    /* 打开联机弹窗：gameType=null 普通象棋 / 'jieqi' 揭棋（Task 5 消费 G.pendingGameType） */
+    openPvpDialog = (gameType) => {
+      G.pendingGameType = gameType || null;
       $('pvp-name').value = G.myName || '';
       $('pvp-name').readOnly = !!G.loggedIn;
       $('dialog-pvp').classList.add('show');
@@ -1656,11 +1903,16 @@
         loadRooms();
       }, 3000);
     };
+    $('card-pvp').onclick = () => {
+      SFX.S.click();
+      openPvpDialog(null);
+    };
     async function loadRooms() {
       try {
         const resp = await fetch('/api/rooms');
         const j = await resp.json();
         const box = $('room-list');
+        if (!box) return;   // 当前弹窗没有房间列表区（旧版布局）
         if (!j.rooms || !j.rooms.length) { box.innerHTML = '<div class="room-empty">暂无等待中的房间——创建一个，等朋友从列表加入</div>'; return; }
         box.innerHTML = j.rooms.map(r =>
           '<div class="hist-item-style room-item" data-room="' + r.id + '">' +
@@ -1675,7 +1927,8 @@
           };
         });
       } catch (e) {
-        $('room-list').innerHTML = '<div class="room-empty">房间列表加载失败（服务器未响应）</div>';
+        const box = $('room-list');
+        if (box) box.innerHTML = '<div class="room-empty">房间列表加载失败（服务器未响应）</div>';
       }
     }
     $('pvp-quick').onclick = () => { startPvp('quick'); };
@@ -1751,6 +2004,10 @@
     G.myName = name;
     localStorage.setItem('xq-name', name);
     $('dialog-pvp').classList.remove('show');
+    jieqiAbortAI();
+    hideJieqiPeek();
+    G.gameType = 'chess';
+    G.jq = null;
     G.mode = 'pvp';
     G.resumingRoom = (action === 'resume');
     G.roomStatus = 'waiting';
@@ -2253,23 +2510,32 @@
     if (G.mode === 'pve' || G.mode === 'endgame') {
       if (G.notations.length === 0) return;
       SFX.S.click();
+      const jq = G.gameType === 'jieqi' && G.st.jq;
+      if (jq) jieqiAbortAI();                 // 作废进行中的采样批次并解锁棋盘
       const steps = (G.st.turn === G.mySeat) ? 2 : 1;  // 轮到我→撤对方+我；轮到 AI→撤我的
-      for (let i = 0; i < steps && G.ply; i++) { /* 用 XQ unmake */ }
-      // 重建更稳妥：直接 unmake
       const n = Math.min(steps, G.notations.length);
       for (let i = 0; i < n; i++) {
-        XQ.unmake(G.st);
+        if (jq) {
+          XQJ.unmakeJ(G.st);                  // 揭棋必须用 unmakeJ（恢复 hidden/layout 相关撤销信息）
+          if (G.jq.knowStack.length) G.jq.know = G.jq.knowStack.pop();
+        } else {
+          XQ.unmake(G.st);
+        }
         G.notations.pop();
       }
-      G.over = false; G.result = null;
+      G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
       FX.clear();
-      G.lastMove = G.notations.length ? null : null;
-      G.lastMove = null;
+      board.clearHint();
+      hideJieqiPeek();
+      ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
+      if (jq) updatePlayerInfo();   // 揭棋恢复「AI · 难度」；残局的专用名牌保持原样
       redraw();
       renderNotation();
-      chatSys && $('ai-info') && ($('ai-info').textContent = '');
-      G.thinkToken++;   // 作废 AI 计算
-      maybeAI();
+      refreshClocks();
+      $('ai-info').textContent = '';
+      G.thinkToken++;   // 作废标准 AI 计算
+      if (jq) setTimeout(() => maybeJieqiAI(), 0);
+      else maybeAI();
     } else if (G.mode === 'pvp') {
       if (!G.net || !G.net.connected) return;
       SFX.S.click();
@@ -2280,8 +2546,10 @@
   $('btn-restart').onclick = () => {
     SFX.S.click();
     if (G.mode === 'offline') startOffline(G.mySeat);
-    else if (G.mode === 'pve') resetGame();
-    else if (G.mode === 'pvp') {
+    else if (G.mode === 'pve') {
+      if (G.gameType === 'jieqi') startJieqiPve(G.mySeat, G.aiLevel);
+      else resetGame();
+    } else if (G.mode === 'pvp') {
       // 联机重开：退房再建房太粗暴——由服务器实现 rematch 可扩展；这里提示
       chatSys('联机模式请通过房间码重新开局（当前版本）');
     }
@@ -2386,12 +2654,101 @@
       pvpHintBusy = false;
     }
   }
-  /* 快捷键：联机对局中按 H = 皮卡鱼助理（输入框里打字不触发） */
+  /* ---------- 揭棋 D 键看子 / H 键支招（本机 PVE） ---------- */
+  let jieqiPeekTimer = null;
+  function hideJieqiPeek() {
+    if (jieqiPeekTimer) { clearTimeout(jieqiPeekTimer); jieqiPeekTimer = null; }
+    const cv = $('jieqi-peek');
+    if (!cv) return;
+    cv.style.display = 'none';
+    const ctx = cv.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+  }
+
+  /* 2 秒水印：在棋盘上叠加每个暗子格的真实字，只读不改状态 */
+  function showJieqiPeek() {
+    if (G.gameType !== 'jieqi' || !G.jq || !G.st.jq || !G.jq.layout) return;
+    const cv = $('jieqi-peek');
+    if (!cv) return;
+    const CW = 604, CH = 668;
+    if (cv.width !== CW * 2) { cv.width = CW * 2; cv.height = CH * 2; }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    ctx.clearRect(0, 0, CW, CH);
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,12,4,.72)';
+    ctx.fillRect(0, 0, CW, 34);
+    ctx.fillStyle = '#ffd76a';
+    ctx.font = '600 18px "KaiTi", "STKaiti", serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('👁 天眼 · 暗子身份（仅本机可见，2 秒）', CW / 2, 17);
+    ctx.restore();
+    const hidden = G.st.jq.hidden;
+    for (let sq = 0; sq < 90; sq++) {
+      if (!hidden[sq]) continue;
+      const p = G.jq.layout[sq] || G.st.board[sq];
+      if (!p) continue;
+      const { x, y } = board.xy(sq);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(x, y, 17, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,246,220,.92)'; ctx.fill();
+      ctx.strokeStyle = p > 0 ? 'rgba(176,48,36,.9)' : 'rgba(28,28,40,.9)';
+      ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = p > 0 ? '#c0271d' : '#141420';
+      ctx.font = '700 22px "KaiTi", "STKaiti", serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(XQ.pieceChar(p), x, y + 1);
+      ctx.restore();
+    }
+    cv.style.display = 'block';
+    if (jieqiPeekTimer) clearTimeout(jieqiPeekTimer);
+    jieqiPeekTimer = setTimeout(hideJieqiPeek, 2000);
+  }
+
+  /* H 支招：直接把「有效棋面」（暗子按占位角色、明子真实）喂内置引擎。
+   * 引擎按标准象棋理解，只作为「合法且可用」的建议，不是揭棋理论最优。 */
+  let jieqiHintBusy = false;
+  async function jieqiHint() {
+    if (G.gameType !== 'jieqi' || G.mode !== 'pve') return;
+    if (G.over) { showHintToast('对局已结束', 3000); return; }
+    if (G.st.turn !== G.mySeat) { showHintToast('🤫 轮到你走的时候再帮你算', 3000); return; }
+    if (jieqiHintBusy) return;
+    jieqiHintBusy = true;
+    const fen = XQ.toFEN(G.st);
+    showHintToast('🤖 按占位角色支招中…', 60000);
+    try {
+      const r = await aiWorkerCall(G.st, 5, 1500);
+      if (!r || !r.move) { showHintToast('支招失败，再试一次', 3000); return; }
+      if (G.over || G.gameType !== 'jieqi' || G.mode !== 'pve' || XQ.toFEN(G.st) !== fen) return;
+      const mv = (r.move.from << 7) | r.move.to;
+      if (!XQJ.legalMovesJ(G.st).includes(mv)) {
+        showHintToast('🤫 支招（按占位角色计算）：引擎建议在揭棋规则下不合法，请另择', 5000);
+        return;
+      }
+      board.showHint(r.move.from, r.move.to);
+      $('evalbar').style.display = 'block';
+      setEvalBar(r.score, 'cp', G.mySeat);
+      showHintToast('🤫 支招（按占位角色计算）：<b>' + XQJ.moveToChineseJ(G.st, mv) + '</b>' +
+        '<span class="sub">' + hintScoreText(r.score) + ' · 胜率 ' + winRateText(r.score) + '%</span>');
+      SFX.S.ask();
+    } finally {
+      jieqiHintBusy = false;
+    }
+  }
+
+  /* 快捷键：联机 H = 皮卡鱼助理；揭棋人机 H = 本机全知支招、D = 看暗子（输入框里打字不触发） */
   document.addEventListener('keydown', (e) => {
-    if (G.mode !== 'pvp' || G.over) return;
+    const jqPve = G.gameType === 'jieqi' && G.mode === 'pve';
+    if (!(G.mode === 'pvp' || jqPve) || G.over) return;
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (e.key === 'h' || e.key === 'H') { e.preventDefault(); pvpHint(); }
+    if (e.key === 'h' || e.key === 'H') {
+      e.preventDefault();
+      if (jqPve) jieqiHint(); else pvpHint();
+    } else if ((e.key === 'd' || e.key === 'D') && jqPve) {
+      e.preventDefault();
+      showJieqiPeek();
+    }
   });
 
   $('btn-hint').onclick = async () => {
@@ -2471,6 +2828,10 @@
   function abandonChessGame() {
     sbStopDemo && sbStopDemo();
     $('dialog-sandbox') && $('dialog-sandbox').classList.remove('show');
+    jieqiAbortAI();
+    hideJieqiPeek();
+    G.gameType = 'chess';
+    G.jq = null;
     G.mode = 'lobby';
     G.resumingRoom = false;
     hideEvalBar();
@@ -2603,8 +2964,9 @@
       $('stat-pve').textContent = '暂无对局';
       $('stat-pvp').textContent = '暂无对局';
       $('stat-eg').textContent = '未开始';
+      $('stat-jieqi').textContent = '暂无对局';
       $('stat-pool').textContent = '暂无对局';
-      ['stat-pve-rate', 'stat-pvp-rate', 'stat-eg-rate', 'stat-pool-rate'].forEach(id => $(id).textContent = '—');
+      ['stat-pve-rate', 'stat-pvp-rate', 'stat-eg-rate', 'stat-jieqi-rate', 'stat-pool-rate'].forEach(id => $(id).textContent = '—');
       return;
     }
     $('stat-pve').textContent = s.pve.win + '胜' + s.pve.lose + '负';
@@ -2614,6 +2976,13 @@
     const cleared = s.endgame.cleared.length;
     $('stat-eg').textContent = '通过 ' + cleared + '/10 关';
     $('stat-eg-rate').textContent = s.endgame.total ? s.endgame.rate + '% 成功率' : '—';
+    /* 揭棋战绩（人机 / 联机共用一栏） */
+    const jqEl = document.getElementById('stat-jieqi');
+    if (jqEl && s.jieqi) {
+      jqEl.textContent = `${s.jieqi.win}胜${s.jieqi.lose}负` + (s.jieqi.draw ? ` ${s.jieqi.draw}和` : '');
+      const rateEl = document.getElementById('stat-jieqi-rate');
+      if (rateEl) rateEl.textContent = (s.jieqi.win + s.jieqi.lose) ? `胜率 ${s.jieqi.rate}%` : '—';
+    }
     /* 桌球战绩（Task 13） */
     const poolEl = document.getElementById('stat-pool');
     if (poolEl && s && s.pool) {
@@ -2778,6 +3147,7 @@
 
   /* ---------- 启动 ---------- */
   bindPveUI();
+  bindJieqiUI();
   bindPvpUI();
   bindEndgameUI();
   bindOfflineUI();

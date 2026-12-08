@@ -93,13 +93,22 @@ body {
 }
 .menu-card .icon { font-size: 54px; margin-bottom: 12px; }
 .menu-card .t { font-size: 22px; font-weight: 700; font-family: "KaiTi", serif; letter-spacing: 3px; }
+/* 揭棋标题较长：收紧字距/字号，避免在较窄卡片里折行 */
+#card-jieqi .t { letter-spacing: 0; }
+/* 桌面中等宽度六张卡片排一行（1280/1366 也不折行）；宽屏/手机端保留原尺寸 */
+@media (min-width: 901px) and (max-width: 1600px) {
+  #scene-lobby { gap: 32px; }
+  #menu-cards-chess { gap: 18px; }
+  #menu-cards-chess .menu-card { width: 198px; padding: 24px 14px; }
+  #menu-cards-chess #card-jieqi .t { font-size: 19px; white-space: nowrap; }
+}
 .menu-card .d { font-size: 13px; color: #7a5c34; margin-top: 8px; line-height: 1.6; }
 
 .lobby-net-tip { color: #9a7f55; font-size: 13px; margin-top: 8px; }
 
 /* 大厅战绩面板 */
 .stats-panel {
-  min-width: 560px;
+  min-width: 780px;
   background: rgba(244, 231, 205, .1);
   border: 1px solid rgba(212, 160, 23, .35);
   border-radius: 14px;
@@ -397,6 +406,12 @@ body {
   background: linear-gradient(180deg, #33333f, #14141f);
 }
 #board-scale { position: relative; }
+/* 揭棋 D 键看子：棋盘上叠一层只读水印（2 秒），不改变任何状态/交互 */
+#jieqi-peek {
+  position: absolute; left: 0; top: 0;
+  width: 604px; height: 668px;
+  pointer-events: none; z-index: 8;
+}
 #evalbar-red {
   position: absolute; bottom: 0; left: 0; width: 100%; height: 50%;
   background: linear-gradient(180deg, #e05545, #8f2318); transition: height .7s ease;
@@ -452,6 +467,10 @@ body {
 .confirm-bar.show { display: flex; }
 .confirm-bar .txt { flex: 1; }
 .confirm-bar button { padding: 6px 14px; }
+
+/* 揭棋弹窗：手机上不让长选项把「AI 难度」标签挤成竖排 */
+#dialog-jieqi .row label { flex: 0 0 84px; }
+#dialog-jieqi select { min-width: 0; }
 
 /* ---------- 弹窗 ---------- */
 .overlay {

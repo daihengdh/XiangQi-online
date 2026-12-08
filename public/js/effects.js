@@ -160,7 +160,7 @@
   /* 胜负结算面板：红方胜/黑方胜/和棋 + 杀法副标题 + 操作按钮 */
   function result(winner, reason, mateType, buttons) {
     const texts = { 1: '红方胜', [-1]: '黑方胜', 0: '和棋' };
-    const reasons = { checkmate: '绝杀', stalemate: '困毙', resign: '认输', timeout: '超时', agreement: '协议和棋', sixty: '六十回合无吃子', abandon: '对方离开' };
+    const reasons = { checkmate: '绝杀', stalemate: '困毙', resign: '认输', timeout: '超时', agreement: '协议和棋', sixty: '六十回合无吃子', bare: '双方仅剩将帅', abandon: '对方离开' };
     const l = layer();
     if (!l) return;
     const box = document.createElement('div');

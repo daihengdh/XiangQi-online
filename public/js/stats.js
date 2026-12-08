@@ -34,6 +34,7 @@
         pvp: { total: 0, win: 0, lose: 0, draw: 0 },
         endgame: { total: 0, win: 0, lose: 0, cleared: [], bestLevel: 0 },
         pool: { total: 0, win: 0, lose: 0, byLevel: { 1: [0, 0], 2: [0, 0], 3: [0, 0], 4: [0, 0], 5: [0, 0] } },   // 桌球（Task 13）
+        jieqi: { total: 0, win: 0, lose: 0, draw: 0 },   // 揭棋（人机 / 联机共用一栏）
         createdAt: Date.now(),
       };
     }
@@ -62,6 +63,18 @@
     const lv = String(level);
     if (!u.pool.byLevel[lv]) u.pool.byLevel[lv] = [0, 0];
     u.pool.byLevel[lv][win ? 0 : 1]++;
+    save(db);
+  }
+
+  /* 记录一局揭棋结果（win: true 胜 / false 负 / 'draw' 和棋） */
+  function recordJieqi(name, level, win) {
+    const db = load();
+    const u = user(db, name || currentName());
+    if (!u.jieqi) u.jieqi = { total: 0, win: 0, lose: 0, draw: 0 };   // 旧 localStorage 数据兜底
+    u.jieqi.total++;
+    if (win === 'draw' || win === null || win === 0) u.jieqi.draw++;
+    else if (win) u.jieqi.win++;
+    else u.jieqi.lose++;
     save(db);
   }
 
@@ -99,11 +112,13 @@
     const u = db.users[name || currentName()];
     if (!u) return null;
     const pool = u.pool || { total: 0, win: 0, lose: 0, byLevel: {} };   // 旧数据兜底
+    const jieqi = u.jieqi || { total: 0, win: 0, lose: 0, draw: 0 };    // 旧数据兜底
     return {
       pve: { ...u.pve, rate: winRate(u.pve.win, u.pve.total) },
       pvp: { ...u.pvp, rate: winRate(u.pvp.win, u.pvp.win + u.pvp.lose) },
       endgame: { ...u.endgame, rate: winRate(u.endgame.win, u.endgame.total) },
       pool: { ...pool, rate: winRate(pool.win, pool.total) },
+      jieqi: { ...jieqi, rate: winRate(jieqi.win, jieqi.win + jieqi.lose) },
     };
   }
 
@@ -127,7 +142,7 @@
   }
 
   return {
-    recordPve, recordPvp, recordEndgame, recordPool,
+    recordPve, recordPvp, recordEndgame, recordPool, recordJieqi,
     summary, unlockedLevel, isCleared, setName, currentName,
     _load: load,
   };

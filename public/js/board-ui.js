@@ -265,12 +265,13 @@
         ctx.restore();
       }
       // 可走点（含 JJ象棋式安全提示）
+      const jieqi = !!(this.state && this.state.jq);
       for (const t of this.squares) {
         const { x, y } = this.xy(t);
         const target = this.state.board[t] !== 0;
         // 落子安全性：走过去（吃掉目标子后）会不会被对方反吃
         let danger = false;
-        {
+        if (!jieqi) {
           const from = this.selected, to = t;
           XQ.make(this.state, (from << 7) | to);
           const byRed = this.state.turn === XQ.RED;   // 走完轮对方，攻击我的是对方
@@ -573,7 +574,11 @@
 
     select(sq) {
       this.selected = sq;
-      this.squares = XQ.legalMoves(this.state).filter(m => XQ.mFrom(m) === sq).map(m => XQ.mTo(m));
+      // 揭棋：暗子按占位角色、明仕/明相放宽——必须用揭棋规则生成可走点
+      const moves = (this.state && this.state.jq && root.XQJ)
+        ? root.XQJ.legalMovesJ(this.state)
+        : XQ.legalMoves(this.state);
+      this.squares = moves.filter(m => XQ.mFrom(m) === sq).map(m => XQ.mTo(m));
       this.render();
     }
 

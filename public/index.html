@@ -33,7 +33,12 @@
       <div class="menu-card" id="card-pve">
         <div class="icon">🤖</div>
         <div class="t">人机对战</div>
-        <div class="d">内置 AI 引擎<br>入门 / 初级 / 中级 / 高级 / 大师<br>五档难度任选</div>
+        <div class="d">内置 AI 引擎<br>入门/初级/中级/高级/大师<br>五档难度任选</div>
+      </div>
+      <div class="menu-card" id="card-jieqi">
+        <div class="icon">🎴</div>
+        <div class="t">揭棋 · 翻子暗战</div>
+        <div class="d">暗子随机落子揭晓<br>三档人机 / 联机对战<br>翻开才知道是什么</div>
       </div>
       <div class="menu-card" id="card-pvp">
         <div class="icon">🌐</div>
@@ -80,6 +85,10 @@
         <div class="stats-item">
           <div class="stats-k">残局闯关</div>
           <div class="stats-v"><b id="stat-eg">通过0关</b><span id="stat-eg-rate" class="stats-rate">—</span></div>
+        </div>
+        <div class="stats-item">
+          <div class="stats-k">揭棋对战</div>
+          <div class="stats-v"><b id="stat-jieqi">0胜0负</b><span id="stat-jieqi-rate" class="stats-rate">—</span></div>
         </div>
         <div class="stats-item">
           <div class="stats-k">桌球对战</div>
@@ -136,6 +145,7 @@
       <div id="board-wrap">
         <div id="board-scale">
           <canvas id="board"></canvas>
+          <canvas id="jieqi-peek" style="display:none"></canvas>
           <div id="evalbar" style="display:none">
             <div id="evalbar-red"></div>
           </div>
@@ -343,6 +353,40 @@
       <div class="btns">
         <button id="pve-cancel">返回</button>
         <button id="pve-start" class="primary">开始对局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 揭棋设置弹窗 -->
+  <div class="overlay" id="dialog-jieqi">
+    <div class="dialog">
+      <h2>🎴 揭棋对战</h2>
+      <div class="room-code-hint" style="margin-bottom:12px">
+        帅/将明置，其余棋子随机暗置；暗子按该格原来的兵种走法行动，落子即翻开成真实兵种。
+        明仕可出宫、明相可过河；连续 60 回合无吃子无翻子判和。
+      </div>
+      <div class="row">
+        <label>执子</label>
+        <select id="jieqi-side">
+          <option value="red" selected>先手 · 红方</option>
+          <option value="black">后手 · 黑方</option>
+          <option value="random">随机</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>AI 难度</label>
+        <select id="jieqi-level">
+          <option value="1">简单 —— 采样少、看得浅</option>
+          <option value="2" selected>普通 —— 会算几步</option>
+          <option value="3">困难 —— 深算，谨慎挑战</option>
+        </select>
+      </div>
+      <div class="btns" style="flex-wrap:wrap">
+        <button id="jieqi-pve-start" class="primary">🤖 人机对战</button>
+        <button id="jieqi-pvp-start">🌐 联机对战</button>
+      </div>
+      <div class="btns">
+        <button id="jieqi-cancel">返回</button>
       </div>
     </div>
   </div>
