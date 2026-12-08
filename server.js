@@ -232,7 +232,7 @@ const server = http.createServer((req, res) => {
       if (r.resuming) continue;                // 暂停恢复中的房间只允许原玩家进，不对外展示
       if (r.red && r.black) continue;          // 双方已就座（准备中），不可加入
       const host = (r.red || r.black || {}).name || '?';
-      list.push({ id: r.id, host, createdAt: r.createdAt });
+      list.push({ id: r.id, host, gameType: r.gameType || 'xiangqi', createdAt: r.createdAt });
     }
     list.sort((a, b) => b.createdAt - a.createdAt);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -259,6 +259,7 @@ const server = http.createServer((req, res) => {
       if (rec.red.name !== name && rec.black.name !== name) continue;
       games.push({
         room: rec.room,
+        gameType: rec.gameType || 'xiangqi',
         redName: rec.red.name, blackName: rec.black.name,
         redAvatar: rec.red.avatar || '🧑', blackAvatar: rec.black.avatar || '🧑',
         moveCount: rec.moves.length,
@@ -496,8 +497,9 @@ function savePausedRoom(room) {
   const store = loadPausedStore();
   if (!store) { console.error('[存档] 存档暂时无法读取，本次暂停不保存'); return false; }
   prunePausedStore(store);
-  store[room.id] = {
+  const rec = {
     room: room.id,
+    gameType: room.gameType || 'xiangqi',
     fen: XQ.toFEN(room.st),
     moves: room.moveList.slice(),
     notations: room.notationList.slice(),
@@ -506,6 +508,16 @@ function savePausedRoom(room) {
     black: { name: room.black.name, avatar: room.black.avatar || '🧑' },
     savedAt: Date.now(),
   };
+  if (room.gameType === 'jieqi' && room.st && room.st.jq) {
+    /* layout 是暗子初始身份（整局不变），hidden 是当前暗置位图，idlePlies 供核对；
+     * 恢复时按 layout 重建初始 hidden 再重放 moves，hidden 会被逐步翻回当前状态 */
+    rec.jieqi = {
+      layout: room.st.jq.layout ? Array.from(room.st.jq.layout) : [],
+      hidden: Array.from(room.st.jq.hidden),
+      idlePlies: room.st.jq.idlePlies,
+    };
+  }
+  store[room.id] = rec;
   return writePausedStore(store);
 }
 function removePausedRoom(roomId) {
@@ -531,8 +543,9 @@ function newRoomId() {
 function newPlayerId() { return 'p' + (nextId++) + '-' + Math.random().toString(36).slice(2, 7); }
 
 function roomSnapshot(room) {
-  return {
+  const snap = {
     t: 'room', room: room.id,
+    gameType: room.gameType || 'xiangqi',   // xiangqi | jieqi（房间池隔离 + 客户端渲染分流）
     fen: XQ.toFEN(room.st),
     turn: room.st.turn,
     moveCount: room.moveList.length,
@@ -548,6 +561,12 @@ function roomSnapshot(room) {
     notations: room.notationList,
     you: undefined,
   };
+  if (room.gameType === 'jieqi') {
+    snap.jieqi = true;
+    /* 暗子位图是双方共同可见信息（不含真实身份 layout）；未开局（无 st.jq）时省略 */
+    if (room.st && room.st.jq) snap.hidden = Array.from(room.st.jq.hidden);
+  }
+  return snap;
 }
 
 function broadcast(room, obj, exceptId) {
@@ -589,6 +608,7 @@ function enterReadying(room, pendingSwap) {
 }
 
 function startGame(room, swapSides, resume) {
+  const isJieqi = room.gameType === 'jieqi';
   if (resume) {
     room.status = 'playing';
     room.result = null; room.drawOffer = null; room.undoOffer = null;
@@ -596,13 +616,16 @@ function startGame(room, swapSides, resume) {
     room.resuming = false; room.pauseOffer = null;
     room.turnStart = Date.now();
     removePausedRoom(room.id);   // 已恢复开赛，存档作废
-    broadcast(room, {
-      t: 'start', fen: XQ.toFEN(room.st), red: room.red.name, black: room.black.name,
+    const startMsg = {
+      t: 'start', gameType: room.gameType || 'xiangqi',
+      fen: XQ.toFEN(room.st), red: room.red.name, black: room.black.name,
       redId: room.red.id, blackId: room.black.id,
       redAvatar: room.red.avatar || '🧑', blackAvatar: room.black.avatar || '🧑',
       clocks: { red: room.clockRed, black: room.clockBlack },
       notations: room.notationList, lastMove: room.lastMove,
-    });
+    };
+    if (isJieqi) { startMsg.jieqi = true; startMsg.hidden = room.st.jq ? Array.from(room.st.jq.hidden) : []; }
+    broadcast(room, startMsg);
     console.log(`[房间 ${room.id}] 暂停对局恢复：${room.red.name}(红) vs ${room.black.name}(黑)，已走 ${room.moveList.length} 步`);
     return;
   }
@@ -610,7 +633,18 @@ function startGame(room, swapSides, resume) {
     const t = room.red; room.red = room.black; room.black = t;
     const tc = room.redConn; room.redConn = room.blackConn; room.blackConn = tc;
   }
-  room.st = XQ.stateFromFEN(XQ.START_FEN);
+  /* 揭棋：每局重新随机暗置（帅/将明置，其余 15+15 子洗牌暗放）；
+   * stateFromJieqi 复用同一 hidden 引用，room.jq.hidden === room.st.jq.hidden */
+  let jieqiHidden = null;
+  if (isJieqi) {
+    const { layout, hidden } = XQJ.shuffleLayout();
+    room.jq = { layout, hidden };
+    room.st = XQJ.stateFromJieqi(XQ.START_FEN, hidden, layout);
+    jieqiHidden = Array.from(hidden);
+  } else {
+    room.jq = null;
+    room.st = XQ.stateFromFEN(XQ.START_FEN);
+  }
   room.moveList = [];
   room.notationList = [];
   room.lastMove = null;
@@ -623,8 +657,10 @@ function startGame(room, swapSides, resume) {
   room.turnStart = Date.now();
   // 联机红先。开局随机换边由创建者决定是否开启；默认随机
   room.clockRed = BASE_TIME; room.clockBlack = BASE_TIME;
-  broadcast(room, { t: 'start', fen: XQ.toFEN(room.st), red: room.red.name, black: room.black.name, redId: room.red.id, blackId: room.black.id, redAvatar: room.red.avatar || '🧑', blackAvatar: room.black.avatar || '🧑', clocks: { red: room.clockRed, black: room.clockBlack } });
-  console.log(`[房间 ${room.id}] 对局开始：${room.red.name}(红) vs ${room.black.name}(黑)`);
+  const startMsg = { t: 'start', gameType: room.gameType || 'xiangqi', fen: XQ.toFEN(room.st), red: room.red.name, black: room.black.name, redId: room.red.id, blackId: room.black.id, redAvatar: room.red.avatar || '🧑', blackAvatar: room.black.avatar || '🧑', clocks: { red: room.clockRed, black: room.clockBlack } };
+  if (isJieqi) { startMsg.jieqi = true; startMsg.hidden = jieqiHidden; }
+  broadcast(room, startMsg);
+  console.log(`[房间 ${room.id}] 对局开始：${room.red.name}(红) vs ${room.black.name}(黑)${isJieqi ? '（揭棋）' : ''}`);
   scheduleAiMove(room);
 }
 
@@ -689,12 +725,85 @@ function handleMove(room, playerId, from, to) {
   return {};
 }
 
-function createRoom(name, wantsRed) {
+/* 揭棋走子：暗子按占位角色行棋、落点翻开；被吃暗子的真实身份只私发吃方。
+ * 与 handleMove 的差异：合法着用 legalMovesJ、落子用 makeJ、结束用 statusJ。 */
+function handleMoveJ(room, playerId, from, to) {
+  if (room.status !== 'playing') return { error: '对局未在进行中' };
+  const seat = seatOf(room, playerId);
+  if (seat === 0) return { error: '你不是本局玩家' };
+  if (room.st.turn !== seat) return { error: '还没轮到你走' };
+  const now = Date.now();
+  applyClockTick(room, now);
+  const m = XQ.encode(from, to);
+  const legal = XQJ.legalMovesJ(room.st);
+  if (!legal.includes(m)) return { error: '不合法着法' };
+  /* make 前采样：落点是否暗子；暗子被吃的「真实身份」取 room.jq.layout[to]
+   * （makeJ 返回的 cap 只是落点占位角色，不是真实身份） */
+  const wasDark = !!room.st.jq.hidden[to];
+  let trueCap = wasDark ? (room.jq && room.jq.layout ? room.jq.layout[to] : 0) : room.st.board[to];
+  const notation = XQ.moveToChinese(room.st, m);
+  const { cap, flip } = XQJ.makeJ(room.st, m);
+  if (wasDark && !trueCap) trueCap = cap;   // 无身份信息时兜底（理论上不会发生）
+  room.moveList.push(m);
+  room.notationList.push(notation);
+  room.lastMove = { from, to };
+  room.drawOffer = null; room.undoOffer = null;
+
+  // 计时：落子方加时
+  if (seat === 1) { room.clockRed = Math.min(BASE_TIME * 2, room.clockRed + INC_TIME); }
+  else { room.clockBlack = Math.min(BASE_TIME * 2, room.clockBlack + INC_TIME); }
+  room.turnStart = Date.now();
+
+  const st1 = XQJ.statusJ(room.st);   // idlePlies 判和只看 st.jq.idlePlies（唯一真相）
+  let end = null;
+  if (st1.over) {
+    room.status = 'over';
+    room.result = { winner: st1.winner, reason: st1.reason };
+    end = { winner: st1.winner, reason: st1.reason, mateType: (st1.reason === 'checkmate' ? XQ.detectMateType(room.st) : null) };
+  }
+  /* 将军判定必须用 inCheckJ：明仕出宫/明相过河的斜将 XQ.inCheck 识别不了 */
+  const checked = XQJ.inCheckJ(room.st, room.st.turn);
+  broadcast(room, {
+    t: 'move', from, to, notation, fen: XQ.toFEN(room.st),
+    cap: wasDark ? 0 : (cap || 0),   // 吃暗子不广播占位角色，避免被误认成真实身份
+    checked, end,
+    flip: flip ? { sq: to, piece: flip } : null,
+    hidden: Array.from(room.st.jq.hidden),   // 整张暗子位图同步（客户端靠它渲染背面）
+    clocks: { red: room.clockRed, black: room.clockBlack },
+  });
+  /* 吃暗子：真实身份只告知吃方，对方收不到任何带身份的字段 */
+  if (wasDark && cap) {
+    const moverConn = seat === 1 ? room.redConn : room.blackConn;
+    if (moverConn) moverConn.send(JSON.stringify({ t: 'jieqi-capture', sq: to, piece: trueCap, you: playerId }));
+  }
+  if (end) console.log(`[房间 ${room.id}] ${end.winner === 1 ? '红' : end.winner === -1 ? '黑' : '和'}胜（${end.reason}${end.mateType ? '·' + end.mateType : ''}）`);
+  return {};
+}
+
+/* 皮卡鱼对 FEN 有严格的兵种数量校验（每方最多 1 将 / 2 仕 / 2 相 / 2 马 / 2 车 / 2 炮 / 5 兵）。
+ * 揭棋「暗子按占位角色显示」的有效棋面里，翻出的真仕/真相可能与未动的暗仕/暗相占位同时出现，
+ * 显示数量超限 → 皮卡鱼 CRITICAL ERROR 不返回 bestmove，桥接层只能干等 20 秒超时并重启引擎。
+ * 提前判定，立即回错误让客户端走本地兜底支招（设计约定的备用增强），避免拖垮其他引擎请求。 */
+function jieqiFenCountsOk(st) {
+  const LIMIT = [0, 1, 2, 2, 2, 2, 2, 5];
+  const cnt = new Int8Array(15);
+  for (let i = 0; i < 90; i++) {
+    const p = st.board[i];
+    if (!p) continue;
+    const t = p > 0 ? p : -p;
+    if (++cnt[(p > 0 ? 0 : 7) + t] > LIMIT[t]) return false;
+  }
+  return true;
+}
+
+function createRoom(name, wantsRed, gameType) {
   const id = newRoomId();
   const room = {
     id, createdAt: Date.now(), status: 'waiting',
+    gameType: gameType === 'jieqi' ? 'jieqi' : 'xiangqi',   // 房间池隔离：揭棋/象棋互不匹配
     red: null, black: null, redConn: null, blackConn: null,
     st: XQ.stateFromFEN(XQ.START_FEN), moveList: [], notationList: [],
+    jq: null,   // 揭棋：{layout, hidden}；hidden 与 st.jq.hidden 同一份引用
     lastMove: null, result: null, drawOffer: null, undoOffer: null,
     clockRed: BASE_TIME, clockBlack: BASE_TIME, turnStart: 0,
     aiPlayerId: null, aiTimer: null,
@@ -738,13 +847,19 @@ function scheduleAiMove(room) {
 }
 
 function performUndo(room) {
+  const isJieqi = room.gameType === 'jieqi';
   const steps = Math.min(2, room.moveList.length);
-  for (let i = 0; i < steps; i++) { XQ.unmake(room.st); room.moveList.pop(); room.notationList.pop(); }
+  for (let i = 0; i < steps; i++) {
+    if (isJieqi) XQJ.unmakeJ(room.st); else XQ.unmake(room.st);
+    room.moveList.pop(); room.notationList.pop();
+  }
   room.status = 'playing';
   room.result = null; room.drawOffer = null; room.undoOffer = null;
   room.lastMove = room.moveList.length ? { from: XQ.mFrom(room.moveList[room.moveList.length - 1]), to: XQ.mTo(room.moveList[room.moveList.length - 1]) } : null;
   room.turnStart = Date.now();
-  broadcast(room, { t: 'undo', fen: XQ.toFEN(room.st), moveCount: room.moveList.length, notations: room.notationList, lastMove: room.lastMove });
+  const undoMsg = { t: 'undo', fen: XQ.toFEN(room.st), moveCount: room.moveList.length, notations: room.notationList, lastMove: room.lastMove };
+  if (isJieqi) undoMsg.hidden = Array.from(room.st.jq.hidden);
+  broadcast(room, undoMsg);
 }
 
 /* ---------- 消息处理 ---------- */
@@ -758,7 +873,7 @@ function route(conn, raw) {
       const idErr = identityError(msg);
       if (idErr) { conn.send(JSON.stringify({ t: 'error', error: idErr })); break; }
       const name = String(msg.name || '玩家').slice(0, 20);
-      const room = createRoom(name);
+      const room = createRoom(name, true, msg.gameType);
       const avatar = pickAvatar((userStore.get(name) || {}).avatar);
       const player = { id: newPlayerId(), name, avatar };
       // 等待第二个玩家：创建者持红
@@ -779,6 +894,17 @@ function route(conn, raw) {
         // 恢复等待期的原玩家刷新/断线重连：统一转给 resume-room（原玩家放行、第三方仍被拒）
         route(conn, JSON.stringify({ t: 'resume-room', room: roomId, name: msg.name, token: msg.token }));
         break;
+      }
+      /* 玩法池隔离：揭棋房只接受 gameType:'jieqi'，象棋房只接受缺省/'xiangqi'。
+       * 已在座玩家的断线重连（带原 playerId）放行，避免旧客户端漏带字段连不回来 */
+      {
+        const roomType = room.gameType || 'xiangqi';
+        const joinType = String(msg.gameType || 'xiangqi') === 'jieqi' ? 'jieqi' : 'xiangqi';
+        const seatRejoin = !!msg.playerId && (msg.playerId === (room.red && room.red.id) || msg.playerId === (room.black && room.black.id));
+        if (!seatRejoin && roomType !== joinType) {
+          conn.send(JSON.stringify({ t: 'error', error: '房间玩法不匹配' }));
+          break;
+        }
       }
       if (room.black && room.blackConn) {
         // 旁观者或重连失败：先看是否能凭旧 id 认领空位
@@ -835,16 +961,20 @@ function route(conn, raw) {
       break;
     }
     case 'quick': {
-      // 快速匹配：找 waiting 房间加入，否则自己创建
+      // 快速匹配：只在同一玩法池里找 waiting 房间加入，否则自己创建
+      const pool = String(msg.gameType || 'xiangqi') === 'jieqi' ? 'jieqi' : 'xiangqi';
       let found = null;
       for (const r of rooms.values()) {
+        if ((r.gameType || 'xiangqi') !== pool) continue;
         if (r.status === 'waiting' && !r.resuming && r.red && r.redConn && !r.black) { found = r; break; }
       }
       if (found) {
         msg.room = found.id;
+        msg.gameType = pool;
         msg.t = 'join';
         route(conn, JSON.stringify(msg));
       } else {
+        msg.gameType = pool;
         msg.t = 'create';
         route(conn, JSON.stringify(msg));
       }
@@ -853,14 +983,60 @@ function route(conn, raw) {
     case 'move': {
       const room = rooms.get(conn.roomId);
       if (!room) break;
-      const res = handleMove(room, conn.playerId, msg.from | 0, msg.to | 0);
+      const res = room.gameType === 'jieqi'
+        ? handleMoveJ(room, conn.playerId, msg.from | 0, msg.to | 0)
+        : handleMove(room, conn.playerId, msg.from | 0, msg.to | 0);
       if (res.error) conn.send(JSON.stringify({ t: 'error', error: res.error }));
-      else scheduleAiMove(room);   // 人走完 → 轮到 AI 则应招
+      else scheduleAiMove(room);   // 人走完 → 轮到 AI 则应招（揭棋房无 AI，空转）
+      break;
+    }
+    case 'jieqi-peek': {
+      /* D 看暗子：真实身份 layout 只回请求者本人，绝不进广播 */
+      const room = rooms.get(conn.roomId);
+      if (!room || room.gameType !== 'jieqi') break;
+      if (!seatOf(room, conn.playerId)) break;
+      if (!room.jq || !room.jq.layout) break;
+      conn.send(JSON.stringify({ t: 'jieqi-peek-result', layout: Object.assign({}, room.jq.layout) }));
+      break;
+    }
+    case 'jieqi-hint': {
+      /* H 支招：暗子按占位角色组成有效棋面喂引擎（room.st.board 本身就是该棋面），
+       * 结果只回请求者；引擎不可用/着法在揭棋下非法时回 error，由客户端兜底 */
+      const room = rooms.get(conn.roomId);
+      if (!room || room.gameType !== 'jieqi') break;
+      const seat = seatOf(room, conn.playerId);
+      if (!seat) break;
+      if (room.status !== 'playing' || !room.st.jq) {
+        conn.send(JSON.stringify({ t: 'error', error: '对局未在进行中' }));
+        break;
+      }
+      if (!jieqiFenCountsOk(room.st)) {
+        conn.send(JSON.stringify({ t: 'error', error: '支招暂不可用：皮卡鱼不支持当前暗子占位局面，已转本地兜底' }));
+        break;
+      }
+      const fenNow = XQ.toFEN(room.st);
+      pikafishBestMove(fenNow, 1500).then((r) => {
+        if (!rooms.has(room.id) || room.status !== 'playing') return;   // 思考期间对局已暂停/结束
+        let out = null;
+        try {
+          if (r && typeof r.bestmove === 'string' && /^[a-i][0-9][a-i][0-9]$/.test(r.bestmove) && XQ.toFEN(room.st) === fenNow) {
+            const [fs, ts] = fromUCI(r.bestmove);
+            const m = XQ.encode(fs, ts);
+            if (XQJ.legalMovesJ(room.st).includes(m)) {
+              out = { t: 'jieqi-hint-result', from: fs, to: ts, notation: XQ.moveToChinese(room.st, m), score: r.score != null ? r.score : null };
+            }
+          }
+        } catch (e) { /* 换算失败按不可用处理 */ }
+        conn.send(JSON.stringify(out || { t: 'error', error: '支招失败，请稍后重试' }));
+      }).catch((e) => {
+        conn.send(JSON.stringify({ t: 'error', error: '支招暂不可用：' + ((e && e.message) || '引擎不可用') }));
+      });
       break;
     }
     case 'add-ai': {
       const room = rooms.get(conn.roomId);
       if (!room) break;
+      if (room.gameType === 'jieqi') { conn.send(JSON.stringify({ t: 'error', error: '揭棋不能添加电脑对手' })); break; }
       if (room.resuming) { conn.send(JSON.stringify({ t: 'error', error: '暂停对局不能添加电脑' })); break; }   // 恢复局只允许原玩家，禁止 AI 占座
       if (room.status !== 'waiting') { conn.send(JSON.stringify({ t: 'error', error: '对局已开始，无法添加电脑' })); break; }
       if (seatOf(room, conn.playerId) === 0) { conn.send(JSON.stringify({ t: 'error', error: '只有房主可以添加电脑' })); break; }
@@ -974,16 +1150,41 @@ function route(conn, raw) {
           }
           if (rec.red.name !== name && rec.black.name !== name) { conn.send(JSON.stringify({ t: 'error', error: '这局不是你俩的对局' })); break; }
           /* 关键：从标准开局逐个重放着法重建局面，保证 st.ply/hist 与 moveList 完全一致。
-           * 之前只按存档 FEN 恢复（ply=0），空历史下悔棋 unmake 会把盘面抹坏。 */
-          const st = XQ.stateFromFEN(XQ.START_FEN);
-          for (const m of rec.moves) {
-            if (!Number.isInteger(m) || !XQ.legalMoves(st).includes(m)) throw new Error('存档着法非法：' + m);
-            XQ.make(st, m);
+           * 之前只按存档 FEN 恢复（ply=0），空历史下悔棋 unmake 会把盘面抹坏。
+           * 揭棋：先按 layout 重建「开局暗置位图」再重放（makeJ 会按 layout 逐步翻子），
+           * 重放完的 hidden 必须与存档 hidden 完全一致，否则说明存档被改坏。 */
+          const isJieqi = rec.gameType === 'jieqi';
+          let st, jq = null;
+          if (isJieqi) {
+            const jr = rec.jieqi;
+            if (!jr || !jr.layout || typeof jr.layout !== 'object') {
+              throw new Error('揭棋存档缺少暗子信息');
+            }
+            const hidden0 = new Uint8Array(90);
+            for (let i = 0; i < 90; i++) if ((jr.layout[i] | 0) !== 0) hidden0[i] = 1;   // 有真实身份的初始格 = 开局暗子
+            st = XQJ.stateFromJieqi(XQ.START_FEN, hidden0, jr.layout);
+            for (const m of rec.moves) {
+              if (!Number.isInteger(m) || !XQJ.legalMovesJ(st).includes(m)) throw new Error('存档着法非法：' + m);
+              XQJ.makeJ(st, m);
+            }
+            if (Array.isArray(jr.hidden) && jr.hidden.length >= 90) {
+              for (let i = 0; i < 90; i++) {
+                if ((jr.hidden[i] ? 1 : 0) !== st.jq.hidden[i]) throw new Error('存档暗子位图不一致');
+              }
+            }
+            jq = { layout: st.jq.layout, hidden: st.jq.hidden };   // hidden 与 st.jq.hidden 共享引用
+          } else {
+            st = XQ.stateFromFEN(XQ.START_FEN);
+            for (const m of rec.moves) {
+              if (!Number.isInteger(m) || !XQ.legalMoves(st).includes(m)) throw new Error('存档着法非法：' + m);
+              XQ.make(st, m);
+            }
           }
           room = {
             id: roomId, createdAt: Date.now(), status: 'waiting',
+            gameType: isJieqi ? 'jieqi' : 'xiangqi',
             red: null, black: null, redConn: null, blackConn: null,
-            st, moveList: rec.moves.slice(), notationList: rec.notations.slice(),
+            st, jq, moveList: rec.moves.slice(), notationList: rec.notations.slice(),
             lastMove: null, result: null, drawOffer: null, undoOffer: null,
             clockRed: rec.clocks.red, clockBlack: rec.clocks.black, turnStart: 0,
             aiPlayerId: null, aiTimer: null, ready: { 1: false, '-1': false }, pendingSwap: false,
@@ -1200,4 +1401,4 @@ server.listen(PORT, '0.0.0.0', () => {
 
 process.on('exit', () => { if (pf.eng) pf.eng.stop(); });
 
-module.exports = { server, rooms, route, createRoom, startGame, handleMove };
+module.exports = { server, rooms, route, createRoom, startGame, handleMove, handleMoveJ };
