@@ -95,7 +95,8 @@
     $('mode-tag').textContent = name === 'lobby' ? '大厅'
       : (G.mode === 'pve' ? (G.gameType === 'jieqi' ? '揭棋 · 人机' : '人机对战')
         : G.mode === 'endgame' ? '残局闯关'
-        : G.mode === 'offline' ? '线下对战' : '局域网联机');
+        : G.mode === 'offline' ? '线下对战'
+        : (G.gameType === 'jieqi' ? '局域网联机 · 揭棋' : '局域网联机'));
     if (name === 'lobby') renderMyGames();
   }
 
@@ -517,6 +518,8 @@
   function startJieqiPve(seat, level) {
     jieqiAbortAI();
     hideJieqiPeek();
+    jieqiHintCancel();
+    jqPvpMovePending = false;
     G.gameType = 'jieqi';
     G.mode = 'pve';
     G.pendingGameType = null;
@@ -1695,6 +1698,10 @@
     };
   }
 
+  /* 联机揭棋「送子中」标记：不做本地乐观更新（客户端无 layout，翻开会错显占位角色），
+   * 等服务端 move 广播回来再整盘重建；期间锁住棋盘防重复送子 */
+  let jqPvpMovePending = false;
+
   board.onUserMove = (from, to) => {
     if (G.over) return;
     if (G.mode === 'offline') {
@@ -1714,6 +1721,17 @@
       }
     } else if (G.mode === 'pvp') {
       if (G.st.turn !== G.mySeat) return;
+      if (G.gameType === 'jieqi') {
+        if (jqPvpMovePending) return;
+        const m = XQ.encode(from, to);
+        if (!XQJ.legalMovesJ(G.st).includes(m)) return;
+        board.clearSelection();
+        board.clearHint();
+        jqPvpMovePending = true;
+        setTimeout(() => { jqPvpMovePending = false; }, 5000);   // 服务端无响应时兜底解锁
+        G.net.move(from, to);
+        return;
+      }
       // 服务器是权威，本地先走乐观更新，若服务器拒绝会回滚
       const backup = {
         fen: XQ.toFEN(G.st), notations: G.notations.slice(), lastMove: G.lastMove,
@@ -1731,7 +1749,7 @@
     if (replayState) return false;   // 回放浏览中：棋盘只读
     if (G.mode === 'offline') return !board.locked;   // 双方着法都由用户录入
     if (G.mode === 'pve' || G.mode === 'endgame') return G.st.turn === G.mySeat && !board.locked;
-    if (G.mode === 'pvp') return G.st.turn === G.mySeat && G.net && G.net.connected;
+    if (G.mode === 'pvp') return G.st.turn === G.mySeat && G.net && G.net.connected && !jqPvpMovePending;
     return false;
   };
 
@@ -1917,11 +1935,13 @@
         box.innerHTML = j.rooms.map(r =>
           '<div class="hist-item-style room-item" data-room="' + r.id + '">' +
           '<span class="rhost">房主：' + r.host + '</span>' +
-          '<span class="rphase">房间 ' + r.id + ' · 等待加入</span>' +
+          '<span class="rphase">房间 ' + r.id + (r.gameType === 'jieqi' ? ' · 🎴 揭棋' : '') + ' · 等待加入</span>' +
           '<button>加入</button></div>').join('');
         box.querySelectorAll('.room-item button').forEach((b, i) => {
           b.onclick = () => {
             SFX.S.click();
+            /* 房间列表能看到玩法：从列表加入揭棋房时自动按揭棋 join，避免「玩法不匹配」 */
+            G.pendingGameType = j.rooms[i].gameType === 'jieqi' ? 'jieqi' : null;
             startPvp('join', j.rooms[i].id);
             $('dialog-pvp').classList.remove('show');
           };
@@ -1939,7 +1959,7 @@
       if (code.length !== 4) { $('room-join-input').focus(); return; }
       SFX.S.click();
       G.netRoom = code;
-      if (G.net && G.net.connected) G.net.join(code, G.myName);
+      if (G.net && G.net.connected) G.net.join(code, G.myName, G.gameType);
       else startPvp('join', code);
     };
     $('pvp-join-show').onclick = () => { $('pvp-join-row').style.display = ''; };
@@ -2006,10 +2026,23 @@
     $('dialog-pvp').classList.remove('show');
     jieqiAbortAI();
     hideJieqiPeek();
-    G.gameType = 'chess';
+    /* 揭棋入口点「联机对战」会预置 pendingGameType='jieqi'；其余入口一律普通象棋。
+     * 玩法只在这里定一次：create/join/quick 都带同一个 gameType，进房后以服务端快照为准 */
+    const wantType = G.pendingGameType === 'jieqi' ? 'jieqi' : 'xiangqi';
+    G.pendingGameType = null;
+    G.gameType = wantType;
     G.jq = null;
+    G.pendingBackup = null;
+    jqPvpMovePending = false;
     G.mode = 'pvp';
     G.resumingRoom = (action === 'resume');
+    /* 手动进联机时清掉上次房间码：否则第一次 open 的 onceAuto 会拿旧存档房自动 join，
+     * 与本次 create/join/quick 抢连接（resume 则把目标房固定下来） */
+    G.netRoom = action === 'resume' ? room : null;
+    try {
+      if (action === 'resume') localStorage.setItem('xq-room', room);
+      else localStorage.removeItem('xq-room');
+    } catch (e) {}
     G.roomStatus = 'waiting';
     hideEvalBar();
     $('ai-level-panel').style.display = 'none';
@@ -2052,9 +2085,10 @@
   }
 
   function doPvpAction(action, room) {
-    if (action === 'quick') G.net.quick(G.myName);
-    else if (action === 'create') G.net.create(G.myName);
-    else if (action === 'join') G.net.join(room, G.myName);
+    const gt = G.gameType === 'jieqi' ? 'jieqi' : 'xiangqi';
+    if (action === 'quick') G.net.quick(G.myName, gt);
+    else if (action === 'create') G.net.create(G.myName, gt);
+    else if (action === 'join') G.net.join(room, G.myName, gt);
     else if (action === 'resume') {
       // 从「我的对局」恢复：房间可能已被服务端从内存删掉，resume-room 会按存档重建
       G.mode = 'pvp';
@@ -2066,9 +2100,37 @@
     }
   }
 
+  /* 联机场景按钮/标题按玩法刷新：暂停恢复时进房前还不知道是揭棋（要等 resumed 快照），
+   * syncFromSnapshot 之后必须补一次，否则揭棋房会漏出「沙盘推演」且 mode-tag 不标揭棋 */
+  function syncPvpChrome() {
+    if (G.mode !== 'pvp') return;
+    const jq = G.gameType === 'jieqi';
+    $('btn-sandbox').style.display = jq ? 'none' : '';
+    $('btn-hint').style.display = 'none';   // 联机支招只走 H 快捷键
+    $('mode-tag').textContent = jq ? '局域网联机 · 揭棋' : '局域网联机';
+  }
+
+  /* 服务端权威局面 → 本地状态。揭棋必须用 stateFromJieqi 重建：
+   * hidden 整张覆盖（单清 flip.sq 会漏掉暗子起手格），G.jq.hidden 与 st.jq.hidden 共享同一份数组。 */
+  function applyServerPosition(m) {
+    hideJieqiPeek();
+    jieqiHintCancel();
+    const type = (m && m.gameType) || G.gameType || 'xiangqi';
+    G.gameType = type === 'jieqi' ? 'jieqi' : 'xiangqi';
+    if (G.gameType === 'jieqi') {
+      const st = XQJ.stateFromJieqi(m.fen, m.hidden || []);
+      G.st = st;
+      G.jq = { hidden: st.jq.hidden, layout: null, idlePlies: 0 };
+    } else {
+      G.st = XQ.stateFromFEN(m.fen);
+      G.jq = null;
+    }
+    syncPvpChrome();
+  }
+
   function syncFromSnapshot(msg) {
     // joined/created/rejoined/room 快照
-    G.st = XQ.stateFromFEN(msg.fen);
+    applyServerPosition(msg);
     G.notations = (msg.notations || []).slice();
     G.lastMove = msg.lastMove || null;
     G.over = msg.status === 'over';
@@ -2096,7 +2158,9 @@
       G.netRoom = msg.room;
       try { localStorage.setItem('xq-room', msg.room); } catch (e) {}
       $('room-code').textContent = msg.room;
-      $('room-code-hint').textContent = msg.status === 'waiting' ? '把「🔗 复制邀请链接」发给朋友，打开即可加入' : '房间已建立';
+      $('room-code-hint').textContent = msg.status === 'waiting'
+        ? (G.gameType === 'jieqi' ? '🎴 揭棋房 · 把「🔗 复制邀请链接」发给朋友，打开即可加入' : '把「🔗 复制邀请链接」发给朋友，打开即可加入')
+        : (G.gameType === 'jieqi' ? '🎴 揭棋房已建立' : '房间已建立');
     }
     redraw();
     renderNotation();
@@ -2106,9 +2170,12 @@
   function bindNetEvents() {
     const net = G.net;
 
-    /* 电脑对手按钮：等待中显示（仅房主），开局后隐藏 */
+    /* 电脑对手按钮：等待中显示（仅房主），开局后隐藏；揭棋房没有 AI 对手（服务端也拒绝） */
     const shareable = !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-    function inviteUrl() { return location.origin + '/?room=' + (G.netRoom || $('room-code').textContent || ''); }
+    function inviteUrl() {
+      return location.origin + '/?room=' + (G.netRoom || $('room-code').textContent || '') +
+        (G.gameType === 'jieqi' ? '&type=jieqi' : '');
+    }
     function refreshInvite(m) {
       const btn = $('btn-invite');
       if (!btn) return;
@@ -2121,7 +2188,8 @@
       if (!btn) return;
       const waiting = m && m.status === 'waiting' && !(m.red && m.red.id && m.black && m.black.id);
       const isHost = m && m.red && m.red.id && m.red.id === net.myId;
-      btn.style.display = (waiting && isHost) ? '' : 'none';
+      const jq = m && m.gameType === 'jieqi';
+      btn.style.display = (waiting && isHost && !jq) ? '' : 'none';
     }
     net.on('created', refreshAIButton);
     net.on('created', refreshInvite);
@@ -2194,11 +2262,12 @@
       const resumed = !!G.resumingRoom;
       G.resumingRoom = false;
       G.roomStatus = 'playing';
-      G.st = XQ.stateFromFEN(m.fen);
+      applyServerPosition(m);
       // 恢复局带 notations/lastMove，普通开局为空 → 两者都能正确还原
       G.notations = (m.notations || []).slice();
       G.over = false; G.result = null; G.lastMove = m.lastMove || null; G.mateType = null;
       G.clocks = { red: m.clocks.red, black: m.clocks.black };
+      jqPvpMovePending = false;
       // 换先手重开后座位可能变化：按 playerId 重新判定
       if (m.redId && m.blackId) {
         if (m.redId === net.myId) G.mySeat = 1;
@@ -2212,7 +2281,7 @@
       $('opp-name').textContent = (myRed ? m.black : m.red) + (myRed ? '（黑）' : '（红）');
       $('opp-sub').textContent = '在线对弈中';
       $('me-sub').textContent = '在线对弈中';
-      $('room-code-hint').textContent = '对局进行中';
+      $('room-code-hint').textContent = G.gameType === 'jieqi' ? '🎴 揭棋对局进行中' : '对局进行中';
       FX.clear();
       ['btn-undo', 'btn-resign', 'btn-draw'].forEach(id => $(id).disabled = false);
       redraw();
@@ -2222,21 +2291,40 @@
       startLocalClock();
     });
     net.on('move', (m) => {
-      // 若是自己走的（本地已乐观应用），跳过重复应用
-      const isMine = G.lastMove && G.lastMove.from === m.from && G.lastMove.to === m.to;
-      if (isMine && G.pendingBackup) { G.pendingBackup = null; }
-      if (!isMine) {
-        // 服务器权威：从 FEN 重建再播放动画
-        const backupFen = XQ.toFEN(G.st);
-        G.st = XQ.stateFromFEN(m.fen);
+      if (G.gameType === 'jieqi') {
+        /* 揭棋：客户端不持有 layout，本地乐观更新会把翻开子显示成占位角色（错身份），
+         * 所以联机揭棋不做乐观走子，一律等服务端广播后整张 hidden + FEN 重建。
+         * 吃暗子时广播 cap=0（不泄漏身份），动画用「吃前有效棋面」的占位角色画背面残影。 */
+        const prevSt = G.st;
+        const wasDarkCap = !!(prevSt && prevSt.jq && prevSt.jq.hidden[m.to]);
+        const capVisible = wasDarkCap ? (prevSt.board[m.to] || 0) : (m.cap || 0);
+        applyServerPosition({ gameType: 'jieqi', fen: m.fen, hidden: m.hidden });
+        jqPvpMovePending = false;
         G.notations.push(m.notation);
         G.lastMove = { from: m.from, to: m.to };
-        const cap = m.cap || 0;
-        redraw({ animate: true, captured: cap });
-        const toXY = board.xy(m.to);
-        FX.ripple(toXY);
+        redraw({ animate: true, captured: capVisible });
+        if (m.flip && m.flip.sq != null) setTimeout(() => board.flashFlip(m.flip.sq), 220);
+        FX.ripple(board.xy(m.to));
         SFX.S.drop();
-        if (cap !== 0) { setTimeout(() => { FX.slash(board.xy(m.to)); SFX.S.capture(); }, 130); }
+        if (capVisible !== 0) {
+          setTimeout(() => { FX.slash(board.xy(m.to)); SFX.S.capture(); }, 130);
+        }
+      } else {
+        // 若是自己走的（本地已乐观应用），跳过重复应用
+        const isMine = G.lastMove && G.lastMove.from === m.from && G.lastMove.to === m.to;
+        if (isMine && G.pendingBackup) { G.pendingBackup = null; }
+        if (!isMine) {
+          // 服务器权威：从 FEN 重建再播放动画
+          G.st = XQ.stateFromFEN(m.fen);
+          G.notations.push(m.notation);
+          G.lastMove = { from: m.from, to: m.to };
+          const cap = m.cap || 0;
+          redraw({ animate: true, captured: cap });
+          const toXY = board.xy(m.to);
+          FX.ripple(toXY);
+          SFX.S.drop();
+          if (cap !== 0) { setTimeout(() => { FX.slash(board.xy(m.to)); SFX.S.capture(); }, 130); }
+        }
       }
       if (m.clocks) G.clocks = { red: m.clocks.red, black: m.clocks.black };
       if (m.checked) { setTimeout(() => { FX.banner('将军！', { cls: 'check' }); SFX.S.check(); }, 300); }
@@ -2266,13 +2354,21 @@
       chatSys('对方请求再来一局（换先手），点击「再来一局」按钮确认');
     });
     net.on('error', (m) => {
-      chatSys('⚠ ' + (m.error || '未知错误'));
-      if (G.viaInvite && /不存在|已满|结束/.test(m.error || '')) {
+      const err = m.error || '';
+      /* 揭棋 H 支招失败：服务端明确说引擎/支招不可用，或请求挂起时收到错误 →
+       * 立即改用本机内置引擎对当前有效棋面出招（暗子按占位角色），并注明「本机引擎」 */
+      if (jieqiHintReq && /引擎|支招/.test(err)) {
+        jieqiHintFallback(jieqiHintReq);
+        return;
+      }
+      if (/引擎|支招/.test(err) && G.gameType === 'jieqi' && G.mode === 'pvp') return;   // 过期支招回包，别刷系统消息
+      chatSys('⚠ ' + (err || '未知错误'));
+      if (G.viaInvite && /不存在|已满|结束/.test(err)) {
         G.viaInvite = false;
         try { FX.banner('房间不存在或已开始，请联系邀请人重新发送链接', { hold: 3000 }); } catch (e2) {}
       }
-      // 本地乐观走子被拒 → 回滚
-      if (G.pendingBackup && /轮到|合法/.test(m.error || '')) {
+      // 本地乐观走子被拒 → 回滚；揭棋不做乐观更新，只需解除送子锁
+      if (G.pendingBackup && /轮到|合法/.test(err)) {
         G.st = XQ.stateFromFEN(G.pendingBackup.fen);
         G.notations = G.pendingBackup.notations;
         G.lastMove = G.pendingBackup.lastMove;
@@ -2280,6 +2376,7 @@
         redraw();
         renderNotation();
       }
+      if (/轮到|合法|未在|不是本局/.test(err)) jqPvpMovePending = false;
     });
     net.on('chat', (m) => {
       if (m.seat === G.mySeat) return;   // 自己发的本地已 echo，服务端广播回来不再重复显示/弹气泡
@@ -2303,17 +2400,46 @@
     });
     net.on('undo-decline', () => { chatSys('对方拒绝了悔棋'); hideConfirm(); });
     net.on('undo', (m) => {
-      G.st = XQ.stateFromFEN(m.fen);
+      applyServerPosition({ gameType: G.gameType, fen: m.fen, hidden: m.hidden });
+      jqPvpMovePending = false;
       G.notations = (m.notations || []).slice();
       G.lastMove = m.lastMove || null;
       G.over = false; G.result = null;
       FX.clear();
+      board.clearHint();
       redraw();
       renderNotation();
       refreshClocks();
       chatSys('悔棋成功，退回两步');
       $('notation-panel') && document.querySelector('.notation-panel').classList.add('undo-flash');
       setTimeout(() => document.querySelector('.notation-panel').classList.remove('undo-flash'), 1600);
+    });
+    /* ---------- 揭棋：吃暗子私密提示 / D 看子 / H 支招 ---------- */
+    net.on('jieqi-capture', (m) => {
+      if (G.gameType !== 'jieqi' || G.mode !== 'pvp') return;
+      const ch = m && m.piece ? XQ.pieceChar(m.piece) : '暗子';
+      chatSys('🎯 你吃掉了暗子：' + ch);
+    });
+    net.on('jieqi-peek-result', (m) => {
+      if (G.gameType !== 'jieqi' || G.mode !== 'pvp') return;
+      showJieqiPeek(m && m.layout);
+    });
+    net.on('jieqi-hint-result', (m) => {
+      const req = jieqiHintReq;
+      if (!req) return;
+      jieqiHintCancel();
+      if (!m || m.from == null || m.to == null) return;
+      if (G.over || G.gameType !== 'jieqi' || G.mode !== 'pvp' || XQ.toFEN(G.st) !== req.fen) return;
+      board.showHint(m.from, m.to);
+      const notation = m.notation || XQJ.moveToChineseJ(G.st, XQ.encode(m.from, m.to));
+      if (m.score != null) {
+        $('evalbar').style.display = 'block';
+        setEvalBar(m.score, 'cp', G.mySeat);
+      }
+      showHintToast('🤫 皮卡鱼建议：<b>' + notation + '</b><span class="sub">暗子按占位角色计算' +
+        (m.score != null ? ' · ' + hintScoreText(m.score) + ' · 胜率 ' + winRateText(m.score) + '%' : '') +
+        '</span>');
+      SFX.S.ask();
     });
     /* ---------- 暂停保存 / 恢复 ---------- */
     net.on('pause-offer', () => {
@@ -2367,7 +2493,9 @@
     // 页面刷新后：若上次在对局房间，自动重连并恢复联机界面
     net.on('open', function onceAuto() {
       net.off && net.off('open', onceAuto);
-      const urlRoom = (() => { try { return (new URLSearchParams(location.search).get('room') || '').toUpperCase(); } catch (e) { return ''; } })();
+      const params = (() => { try { return new URLSearchParams(location.search); } catch (e) { return null; } })();
+      const urlRoom = ((params && params.get('room')) || '').toUpperCase();
+      const urlJieqi = !!(params && params.get('type') === 'jieqi');
       const savedRoom = (() => { try { return localStorage.getItem('xq-room'); } catch (e) { return null; } })();
       const target = urlRoom || savedRoom;
       if (urlRoom) {
@@ -2376,9 +2504,17 @@
       }
       if (target && !G.netRoom && G.mode !== 'pvp') {
         // 恢复 pvp 场景（保存的房间在服务器上可能已结束/消失，凭 playerId 重连失败则留在原处）
+        // 玩法以服务端 rejoined 快照为准；邀请链接带 &type=jieqi 时先按揭棋态进入，
+        // 否则服务端会按普通房校验报「房间玩法不匹配」。缺省先回到普通象棋态，
+        // 避免把人机揭棋局拖进联机状态（刷新人机揭棋残局只会失败并留在原处）。
+        const inviteType = urlRoom && urlJieqi ? 'jieqi' : 'xiangqi';
+        G.gameType = inviteType;
+        G.jq = null;
+        G.pendingGameType = null;
+        net.setGameType(inviteType);
         G.mode = 'pvp';
         hideEvalBar();
-        G.netRoom = savedRoom;
+        G.netRoom = target;
         G.myName = G.myName || localStorage.getItem('xq-name') || '玩家';
         $('ai-level-panel').style.display = 'none';
         $('offline-panel').style.display = 'none';
@@ -2387,9 +2523,9 @@
         $('btn-draw').style.display = '';
         $('btn-resign').style.display = '';
         showScene('game');
-        $('room-code').textContent = savedRoom;
-        $('room-code-hint').textContent = '正在恢复对局…';
-        net.join(savedRoom, G.myName);
+        $('room-code').textContent = target;
+        $('room-code-hint').textContent = inviteType === 'jieqi' ? '🎴 正在恢复揭棋对局…' : '正在恢复对局…';
+        net.join(target, G.myName, inviteType);
       } else if (G.mode === 'pvp' && savedRoom && !G.netRoom) {
         G.netRoom = savedRoom;
         net.join(savedRoom, G.myName);
@@ -2665,9 +2801,13 @@
     if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
   }
 
-  /* 2 秒水印：在棋盘上叠加每个暗子格的真实字，只读不改状态 */
-  function showJieqiPeek() {
-    if (G.gameType !== 'jieqi' || !G.jq || !G.st.jq || !G.jq.layout) return;
+  /* 2 秒水印：在棋盘上叠加每个暗子格的真实字，只读不改状态。
+   * layout 可显式传入（联机 peek 回包，仅请求者本人收到）；缺省用 PVE 本机 layout。
+   * 只画 hidden==1 的格子：已翻开的明子不再打身份水印。 */
+  function showJieqiPeek(layout) {
+    if (G.gameType !== 'jieqi' || !G.st || !G.st.jq) return;
+    const map = layout || (G.jq && G.jq.layout);
+    if (!map) return;
     const cv = $('jieqi-peek');
     if (!cv) return;
     const CW = 604, CH = 668;
@@ -2686,7 +2826,7 @@
     const hidden = G.st.jq.hidden;
     for (let sq = 0; sq < 90; sq++) {
       if (!hidden[sq]) continue;
-      const p = G.jq.layout[sq] || G.st.board[sq];
+      const p = map[sq];
       if (!p) continue;
       const { x, y } = board.xy(sq);
       ctx.save();
@@ -2705,7 +2845,92 @@
     jieqiPeekTimer = setTimeout(hideJieqiPeek, 2000);
   }
 
-  /* H 支招：直接把「有效棋面」（暗子按占位角色、明子真实）喂内置引擎。
+  /* ---------- H 支招：联机揭棋（服务端皮卡鱼 + 本机引擎兜底） ---------- */
+  let jieqiHintReq = null;      // { fen, timer, epoch }
+  let jieqiHintBusyPvp = false;
+  let jieqiHintEpoch = 0;
+
+  /* 作废进行中的支招（局面变了 / 新请求 / 离开对局） */
+  function jieqiHintCancel() {
+    jieqiHintEpoch++;
+    if (jieqiHintReq) {
+      if (jieqiHintReq.timer) clearTimeout(jieqiHintReq.timer);
+      jieqiHintReq = null;
+    }
+    const el = $('hint-toast');
+    if (el && /支招中/.test(el.innerHTML)) el.style.display = 'none';
+    jieqiHintBusyPvp = false;
+  }
+
+  function jieqiHintFinish(req) {
+    if (req && req.timer) clearTimeout(req.timer);
+    if (jieqiHintReq === req) jieqiHintReq = null;
+    jieqiHintBusyPvp = false;
+  }
+
+  let jqPeekCd = 0;   // D 键 1.2 秒防连点（服务端不限速，别刷屏）
+  function jieqiPvPPeek() {
+    if (G.gameType !== 'jieqi' || G.mode !== 'pvp') return;
+    if (!G.net || !G.net.connected) { showHintToast('还没连上服务器', 3000); return; }
+    if (G.over) { showHintToast('对局已结束', 3000); return; }
+    if (G.st.turn !== G.mySeat) { showHintToast('🤫 轮到你走的时候再看暗子', 3000); return; }
+    const now = Date.now();
+    if (now < jqPeekCd) return;
+    jqPeekCd = now + 1200;
+    G.net.jieqiPeek();
+  }
+
+  /* 服务端皮卡鱼不可用（不安全局面会快速回 error）→ 本机内置引擎对当前有效棋面出招。
+   * 暗子按占位角色参与计算，结果只对本机显示；toast 注明「本机引擎」。 */
+  async function jieqiHintFallback(req) {
+    if (!req || jieqiHintReq !== req || req.epoch !== jieqiHintEpoch) return;
+    jieqiHintFinish(req);
+    const fen = req.fen;
+    showHintToast('🤖 本机引擎支招中…（暗子按占位角色计算）', 60000);
+    jieqiHintBusyPvp = true;
+    try {
+      const r = await aiWorkerCall(G.st, 5, 1500);
+      if (req.epoch !== jieqiHintEpoch) return;   // 期间已走子/开新请求
+      if (G.over || G.gameType !== 'jieqi' || G.mode !== 'pvp' || XQ.toFEN(G.st) !== fen) return;
+      if (!r || !r.move) { showHintToast('支招失败，再试一次', 3000); return; }
+      const mv = (r.move.from << 7) | r.move.to;
+      if (!XQJ.legalMovesJ(G.st).includes(mv)) {
+        showHintToast('🤫 支招【本机引擎】：引擎建议在揭棋规则下不合法，请另择', 5000);
+        return;
+      }
+      board.showHint(r.move.from, r.move.to);
+      $('evalbar').style.display = 'block';
+      setEvalBar(r.score, 'cp', G.mySeat);
+      showHintToast('🤫 支招【本机引擎】：<b>' + XQJ.moveToChineseJ(G.st, mv) + '</b>' +
+        '<span class="sub">暗子按占位角色计算 · ' + hintScoreText(r.score) + ' · 胜率 ' + winRateText(r.score) + '%</span>');
+      SFX.S.ask();
+    } catch (e) {
+      if (req.epoch === jieqiHintEpoch) showHintToast('支招计算出错，请重试', 3000);
+    } finally {
+      if (req.epoch === jieqiHintEpoch) jieqiHintBusyPvp = false;
+    }
+  }
+
+  function jieqiPvpHint() {
+    if (G.gameType !== 'jieqi' || G.mode !== 'pvp') return;
+    if (G.over) { showHintToast('对局已结束', 3000); return; }
+    if (!G.net || !G.net.connected) { showHintToast('还没连上服务器', 3000); return; }
+    if (G.st.turn !== G.mySeat) { showHintToast('🤫 轮到你走的时候再帮你算', 3000); return; }
+    if (jieqiHintBusyPvp) return;
+    jieqiHintBusyPvp = true;
+    board.clearHint();
+    const fen = XQ.toFEN(G.st);
+    const req = { fen, timer: null, epoch: jieqiHintEpoch };
+    req.timer = setTimeout(() => {
+      /* 服务端 1.5 秒思考 + 队列排队，6 秒还没回包就按「响应缺失」走本机兜底 */
+      if (jieqiHintReq === req && req.epoch === jieqiHintEpoch) jieqiHintFallback(req);
+    }, 6000);
+    jieqiHintReq = req;
+    showHintToast('🤖 皮卡鱼支招中…（暗子按占位角色计算）', 60000);
+    G.net.jieqiHint();
+  }
+
+  /* H 支招（人机）：直接把「有效棋面」（暗子按占位角色、明子真实）喂内置引擎。
    * 引擎按标准象棋理解，只作为「合法且可用」的建议，不是揭棋理论最优。 */
   let jieqiHintBusy = false;
   async function jieqiHint() {
@@ -2736,18 +2961,22 @@
     }
   }
 
-  /* 快捷键：联机 H = 皮卡鱼助理；揭棋人机 H = 本机全知支招、D = 看暗子（输入框里打字不触发） */
+  /* 快捷键：联机 H = 皮卡鱼助理；揭棋人机 H = 本机全知支招、D = 看暗子；
+   * 揭棋联机 D = 服务端 peek（仅回本人）、H = 服务端支招 + 本机兜底（输入框里打字不触发） */
   document.addEventListener('keydown', (e) => {
     const jqPve = G.gameType === 'jieqi' && G.mode === 'pve';
+    const jqPvp = G.gameType === 'jieqi' && G.mode === 'pvp';
     if (!(G.mode === 'pvp' || jqPve) || G.over) return;
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'h' || e.key === 'H') {
       e.preventDefault();
-      if (jqPve) jieqiHint(); else pvpHint();
-    } else if ((e.key === 'd' || e.key === 'D') && jqPve) {
-      e.preventDefault();
-      showJieqiPeek();
+      if (jqPve) jieqiHint();
+      else if (jqPvp) jieqiPvpHint();
+      else pvpHint();
+    } else if (e.key === 'd' || e.key === 'D') {
+      if (jqPve) { e.preventDefault(); showJieqiPeek(); }
+      else if (jqPvp) { e.preventDefault(); jieqiPvPPeek(); }
     }
   });
 
@@ -2830,8 +3059,11 @@
     $('dialog-sandbox') && $('dialog-sandbox').classList.remove('show');
     jieqiAbortAI();
     hideJieqiPeek();
+    jieqiHintCancel();
+    jqPvpMovePending = false;
     G.gameType = 'chess';
     G.jq = null;
+    G.pendingGameType = null;
     G.mode = 'lobby';
     G.resumingRoom = false;
     hideEvalBar();
@@ -3013,7 +3245,7 @@
         const savedLabel = pad2(sd.getMonth() + 1) + '-' + pad2(sd.getDate()) + ' ' + pad2(sd.getHours()) + ':' + pad2(sd.getMinutes());
         div.innerHTML = `
           <span class="mg-vs">${escapeHtml(g.redAvatar)} ${escapeHtml(g.redName)} <b>vs</b> ${escapeHtml(g.blackAvatar)} ${escapeHtml(g.blackName)}</span>
-          <span class="mg-meta">房间 ${escapeHtml(g.room)} · 已下 ${g.moveCount} 步 · ${savedLabel} 保存 · 剩 ${days} 天</span>
+          <span class="mg-meta">${g.gameType === 'jieqi' ? '🎴 揭棋 · ' : ''}房间 ${escapeHtml(g.room)} · 已下 ${g.moveCount} 步 · ${savedLabel} 保存 · 剩 ${days} 天</span>
           <button class="mg-enter">进入</button>`;
         div.querySelector('.mg-enter').onclick = () => resumePausedGame(g);
         list.appendChild(div);

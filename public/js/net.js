@@ -14,6 +14,7 @@
       this.handlers = {};
       this.reconnectTimer = null;
       this.wasConnected = false;   // 用于重连同一房间
+      this.gameType = 'xiangqi';   // 当前联机玩法（create/join/quick 自动携带，重连沿用）
     }
 
     on(t, fn) { (this.handlers[t] = this.handlers[t] || []).push(fn); }
@@ -88,26 +89,34 @@
     }
 
     /* ---------- 操作 ---------- */
-    create(name) {
+    /* gameType：'jieqi' 揭棋 / 缺省 'xiangqi'（服务端按同一字段分池与校验） */
+    setGameType(t) { this.gameType = t === 'jieqi' ? 'jieqi' : 'xiangqi'; }
+    create(name, gameType) {
       this.myName = name || this.myName;
       this.left = false;
-      this.send({ t: 'create', name: this.myName });
+      if (gameType) this.setGameType(gameType);
+      this.send({ t: 'create', name: this.myName, gameType: this.gameType });
     }
-    join(roomId, name) {
+    join(roomId, name, gameType) {
       this.myName = name || this.myName;
       this.left = false;
-      const o = { t: 'join', room: roomId.toUpperCase(), name: this.myName };
+      if (gameType) this.setGameType(gameType);
+      const o = { t: 'join', room: roomId.toUpperCase(), name: this.myName, gameType: this.gameType };
       let pid = this.myId;
       if (!pid) { try { pid = sessionStorage.getItem('xq-pid'); } catch (e) {} }
       if (pid) o.playerId = pid;   // 刷新后凭 id 重连
       this.send(o);
     }
-    quick(name) {
+    quick(name, gameType) {
       this.myName = name || this.myName;
       this.left = false;
-      this.send({ t: 'quick', name: this.myName });
+      if (gameType) this.setGameType(gameType);
+      this.send({ t: 'quick', name: this.myName, gameType: this.gameType });
     }
     move(from, to) { this.send({ t: 'move', from, to }); }
+    /* 揭棋 D 看暗子 / H 全知支招（服务端只回请求者本人） */
+    jieqiPeek() { this.send({ t: 'jieqi-peek' }); }
+    jieqiHint() { this.send({ t: 'jieqi-hint' }); }
     chat(text) { this.send({ t: 'chat', text }); }
     action(kind) { this.send({ t: 'action', kind }); }
     resign() { this.send({ t: 'resign' }); }
