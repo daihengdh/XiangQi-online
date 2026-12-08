@@ -90,6 +90,8 @@
      * 揭棋不显示支招/沙盘（H 键支招走本机全知流程） */
     $('btn-hint').style.display = (name === 'game' && (G.mode === 'pvp' || jq)) ? 'none' : '';
     $('btn-sandbox').style.display = jq ? 'none' : '';
+    /* 揭棋不显示线下辅助面板，但「📜 历史对局」规格要求保持可见（独立入口） */
+    $('btn-history-jq').style.display = jq ? '' : 'none';
     /* 「暂停」只在联机对局里出现（人机/线下/残局没有可恢复的对手） */
     $('btn-pause').style.display = (name === 'game' && G.mode === 'pvp') ? '' : 'none';
     $('mode-tag').textContent = name === 'lobby' ? '大厅'
@@ -1663,6 +1665,7 @@
     };
     $('btn-review-now').onclick = () => { SFX.S.click(); offlineReview(); };
     $('btn-history').onclick = () => { SFX.S.click(); openHistory(); };
+    $('btn-history-jq').onclick = () => { SFX.S.click(); openHistory(); };
     $('history-close').onclick = () => { SFX.S.click(); $('dialog-history').classList.remove('show'); };
     $('history-clear').onclick = () => {
       if (!confirm('清空全部历史对局存档？')) return;
@@ -2106,6 +2109,7 @@
     if (G.mode !== 'pvp') return;
     const jq = G.gameType === 'jieqi';
     $('btn-sandbox').style.display = jq ? 'none' : '';
+    $('btn-history-jq').style.display = jq ? '' : 'none';
     $('btn-hint').style.display = 'none';   // 联机支招只走 H 快捷键
     $('mode-tag').textContent = jq ? '局域网联机 · 揭棋' : '局域网联机';
   }

@@ -61,7 +61,8 @@ body {
 /* ---------- 大厅 ---------- */
 #scene-lobby {
   flex-direction: column;
-  align-items: center; justify-content: center; gap: 40px;
+  align-items: center; justify-content: safe center; gap: 40px;
+  padding: 24px 0;
   background:
     radial-gradient(ellipse at 20% 30%, rgba(212,160,23,.08), transparent 50%),
     radial-gradient(ellipse at 80% 70%, rgba(192,39,29,.08), transparent 50%);
@@ -395,6 +396,11 @@ body {
 }
 #hint-toast b { color: #ffd24d; font-size: 19px; font-family: "KaiTi", serif; letter-spacing: 2px; }
 #hint-toast .sub { color: #cbb488; font-size: 12.5px; margin-left: 8px; }
+/* 手机窄屏顶栏会折成两行（音效/返回大厅在第二行），64px 的浮窗会压住「返回大厅」；
+ * 下移到顶栏下方，保证 H 支招时返回/暂停等关键按钮仍可点 */
+@media (max-width: 600px) {
+  #hint-toast { top: 96px; }
+}
 @keyframes hint-toast-in {
   0% { opacity: 0; transform: translate(-50%, -10px); }
   100% { opacity: 1; transform: translate(-50%, 0); }
