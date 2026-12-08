@@ -780,18 +780,40 @@ function handleMoveJ(room, playerId, from, to) {
   return {};
 }
 
-/* 皮卡鱼对 FEN 有严格的兵种数量校验（每方最多 1 将 / 2 仕 / 2 相 / 2 马 / 2 车 / 2 炮 / 5 兵）。
- * 揭棋「暗子按占位角色显示」的有效棋面里，翻出的真仕/真相可能与未动的暗仕/暗相占位同时出现，
- * 显示数量超限 → 皮卡鱼 CRITICAL ERROR 不返回 bestmove，桥接层只能干等 20 秒超时并重启引擎。
- * 提前判定，立即回错误让客户端走本地兜底支招（设计约定的备用增强），避免拖垮其他引擎请求。 */
-function jieqiFenCountsOk(st) {
+/* 皮卡鱼对 FEN 的合法性校验比「揭棋有效棋面」严格。以下三类局面会让皮卡鱼
+ * CRITICAL ERROR 且不返回 bestmove，桥接层只能干等 20 秒超时并重启引擎（期间
+ * 全局引擎队列被占，其它房间的 AI 应招/分析全被拖后）：
+ *   1) 每方兵种数量超限（最多 1 将 / 2 仕 / 2 相 / 2 马 / 2 车 / 2 炮 / 5 兵）；
+ *   2) 仕/士、相/象不在标准合法点（揭棋明仕可出宫、明相可过河，翻子也可能落到
+ *      非标准点；皮卡鱼只认九宫 5 点 / 本方 7 个相眼）；
+ *   3) 兵/卒不在标准可到达点（揭棋翻子可能落到兵后方，或未过河时的奇数列）。
+ * 提前判定，快速回 error 让客户端走本地兜底支招（设计⑤：皮卡鱼不可用回退内置引擎）。 */
+const JQ_ADVISOR_SQ = {
+  1: new Set([84, 86, 76, 66, 68]),    // 红仕：九宫 5 点
+  '-1': new Set([3, 5, 13, 21, 23]),   // 黑士：九宫 5 点
+};
+const JQ_BISHOP_SQ = {
+  1: new Set([83, 87, 63, 67, 71, 47, 51]),    // 红相：本方 7 个相眼
+  '-1': new Set([2, 6, 18, 22, 26, 38, 42]),   // 黑象：本方 7 个象眼
+};
+function jieqiFenEngineSafe(st) {
   const LIMIT = [0, 1, 2, 2, 2, 2, 2, 5];
   const cnt = new Int8Array(15);
-  for (let i = 0; i < 90; i++) {
-    const p = st.board[i];
+  for (let sq = 0; sq < 90; sq++) {
+    const p = st.board[sq];
     if (!p) continue;
     const t = p > 0 ? p : -p;
-    if (++cnt[(p > 0 ? 0 : 7) + t] > LIMIT[t]) return false;
+    const side = p > 0 ? 1 : -1;
+    if (++cnt[(side === 1 ? 0 : 7) + t] > LIMIT[t]) return false;
+    if (t === 2) {
+      if (!JQ_ADVISOR_SQ[side].has(sq)) return false;
+    } else if (t === 3) {
+      if (!JQ_BISHOP_SQ[side].has(sq)) return false;
+    } else if (t === 7) {
+      const row = (sq / 9) | 0, col = sq % 9;
+      if (side === 1) { if (row > 6 || (row >= 5 && (col & 1))) return false; }   // 红兵：0-4 行任意列，5-6 行仅偶数列
+      else { if (row < 3 || (row <= 4 && (col & 1))) return false; }              // 黑卒：5-9 行任意列，3-4 行仅偶数列
+    }
   }
   return true;
 }
@@ -991,11 +1013,17 @@ function route(conn, raw) {
       break;
     }
     case 'jieqi-peek': {
-      /* D 看暗子：真实身份 layout 只回请求者本人，绝不进广播 */
+      /* D 看暗子：真实身份 layout 只回请求者本人，绝不进广播；
+       * 非揭棋房/非本局玩家也要回错误，别让客户端干等 */
       const room = rooms.get(conn.roomId);
-      if (!room || room.gameType !== 'jieqi') break;
-      if (!seatOf(room, conn.playerId)) break;
-      if (!room.jq || !room.jq.layout) break;
+      if (!room || room.gameType !== 'jieqi' || !seatOf(room, conn.playerId)) {
+        conn.send(JSON.stringify({ t: 'error', error: '只能在对局内使用' }));
+        break;
+      }
+      if (!room.jq || !room.jq.layout) {
+        conn.send(JSON.stringify({ t: 'error', error: '对局尚未开始' }));
+        break;
+      }
       conn.send(JSON.stringify({ t: 'jieqi-peek-result', layout: Object.assign({}, room.jq.layout) }));
       break;
     }
@@ -1003,14 +1031,15 @@ function route(conn, raw) {
       /* H 支招：暗子按占位角色组成有效棋面喂引擎（room.st.board 本身就是该棋面），
        * 结果只回请求者；引擎不可用/着法在揭棋下非法时回 error，由客户端兜底 */
       const room = rooms.get(conn.roomId);
-      if (!room || room.gameType !== 'jieqi') break;
-      const seat = seatOf(room, conn.playerId);
-      if (!seat) break;
+      if (!room || room.gameType !== 'jieqi' || !seatOf(room, conn.playerId)) {
+        conn.send(JSON.stringify({ t: 'error', error: '只能在对局内使用' }));
+        break;
+      }
       if (room.status !== 'playing' || !room.st.jq) {
         conn.send(JSON.stringify({ t: 'error', error: '对局未在进行中' }));
         break;
       }
-      if (!jieqiFenCountsOk(room.st)) {
+      if (!jieqiFenEngineSafe(room.st)) {
         conn.send(JSON.stringify({ t: 'error', error: '支招暂不可用：皮卡鱼不支持当前暗子占位局面，已转本地兜底' }));
         break;
       }
