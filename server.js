@@ -626,6 +626,7 @@ function startGame(room, swapSides, resume) {
     };
     if (isJieqi) { startMsg.jieqi = true; startMsg.hidden = room.st.jq ? Array.from(room.st.jq.hidden) : []; }
     broadcast(room, startMsg);
+    if (isJieqi) sendEaten(room);   // 恢复局：吃子区跟着补发（双方视角不同）
     console.log(`[房间 ${room.id}] 暂停对局恢复：${room.red.name}(红) vs ${room.black.name}(黑)，已走 ${room.moveList.length} 步`);
     return;
   }
@@ -649,6 +650,7 @@ function startGame(room, swapSides, resume) {
   room.notationList = [];
   room.lastMove = null;
   room.rep = [];   // 重复局面/长将判定用的逐着记录（key/mover/checked）
+  room.eatLog = [];   // 揭棋吃子记录（按视角裁剪后发给双方）
   room.ready = { 1: false, '-1': false };
   room.pendingSwap = false;
   room.status = 'playing';
@@ -784,6 +786,12 @@ function handleMoveJ(room, playerId, from, to) {
     hidden: Array.from(room.st.jq.hidden),   // 整张暗子位图同步（客户端靠它渲染背面）
     clocks: { red: room.clockRed, black: room.clockBlack },
   });
+  /* 吃子：写入吃子区并按视角发送（自己被吃的暗子只显示背面，身份不泄漏） */
+  if (cap) {
+    if (!room.eatLog) room.eatLog = [];
+    room.eatLog.push({ mover: seat, piece: wasDark ? trueCap : cap, dark: wasDark });
+    sendEaten(room);
+  }
   /* 吃暗子：真实身份只告知吃方，对方收不到任何带身份的字段 */
   if (wasDark && cap) {
     const moverConn = seat === 1 ? room.redConn : room.blackConn;
@@ -890,6 +898,21 @@ function recordRep(room, mover, key, checked) {
   return XQ.repVerdict(room.rep);
 }
 
+/* 吃子区按视角发送：自己吃到的都显示真实身份；自己被吃掉的暗子只给「暗」标记，不发身份 */
+function sendEaten(room) {
+  const log = room.eatLog || [];
+  for (const seat of [1, -1]) {
+    const conn = seat === 1 ? room.redConn : room.blackConn;
+    if (!conn) continue;
+    const mine = [], opp = [];
+    for (const e of log) {
+      if (e.mover === seat) mine.push({ piece: e.piece, dark: false });
+      else opp.push({ piece: e.dark ? 0 : e.piece, dark: e.dark });
+    }
+    conn.send(JSON.stringify({ t: 'eaten', mine, opp }));
+  }
+}
+
 function performUndo(room) {
   const isJieqi = room.gameType === 'jieqi';
   const steps = Math.min(2, room.moveList.length);
@@ -965,6 +988,7 @@ function route(conn, raw) {
         if (seat === 1) room.redConn = conn; else room.blackConn = conn;
         conn.playerId = msg.playerId; conn.roomId = room.id;
         conn.send(JSON.stringify(Object.assign(roomSnapshot(room), { t: 'rejoined', you: msg.playerId })));
+        if (room.gameType === 'jieqi') sendEaten(room);   // 重连补发吃子区（重连者可能刷新丢了页面状态）
         broadcast(room, { t: 'peer-online' });
         if (room.status === 'playing' && bothOnline(room)) room.turnStart = Date.now();
         console.log(`[房间 ${room.id}] ${msg.playerId} 重连`);
@@ -1208,6 +1232,7 @@ function route(conn, raw) {
           const isJieqi = rec.gameType === 'jieqi';
           let st, jq = null;
           const rep = [];   // 重放时同步重建重复局面/长将记录，恢复后判定才连得上
+          const eatLog = [];   // 揭棋吃子区同样按着法重建
           if (isJieqi) {
             const jr = rec.jieqi;
             if (!jr || !jr.layout || typeof jr.layout !== 'object') {
@@ -1219,7 +1244,11 @@ function route(conn, raw) {
             for (const m of rec.moves) {
               if (!Number.isInteger(m) || !XQJ.legalMovesJ(st).includes(m)) throw new Error('存档着法非法：' + m);
               const mover = st.turn;
-              XQJ.makeJ(st, m);
+              const to = m & 127;
+              const wasDark = !!st.jq.hidden[to];
+              const trueCap = wasDark ? (st.jq.layout ? st.jq.layout[to] : 0) : st.board[to];
+              const rr = XQJ.makeJ(st, m);
+              if (rr.cap) eatLog.push({ mover, piece: wasDark ? trueCap : rr.cap, dark: wasDark });
               rep.push({ key: XQ.toFEN(st) + '|' + st.jq.hidden.join('') + '|' + st.turn, mover, checked: XQJ.inCheckJ(st, st.turn) });
             }
             if (Array.isArray(jr.hidden) && jr.hidden.length >= 90) {
@@ -1241,7 +1270,7 @@ function route(conn, raw) {
             id: roomId, createdAt: Date.now(), status: 'waiting',
             gameType: isJieqi ? 'jieqi' : 'xiangqi',
             red: null, black: null, redConn: null, blackConn: null,
-            st, jq, moveList: rec.moves.slice(), notationList: rec.notations.slice(), rep,
+            st, jq, moveList: rec.moves.slice(), notationList: rec.notations.slice(), rep, eatLog,
             lastMove: null, result: null, drawOffer: null, undoOffer: null,
             clockRed: rec.clocks.red, clockBlack: rec.clocks.black, turnStart: 0,
             aiPlayerId: null, aiTimer: null, ready: { 1: false, '-1': false }, pendingSwap: false,

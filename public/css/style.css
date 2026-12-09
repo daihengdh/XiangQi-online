@@ -164,6 +164,30 @@ body {
 #board-col .player-card { width: 608px; max-width: 92vw; }
 #board-col .player-card .avatar { width: 44px; height: 44px; font-size: 26px; }
 
+/* 揭棋吃子区：棋盘下方两栏（我吃 / 对方吃） */
+.eaten-bar { width: 608px; max-width: 92vw; display: flex; gap: 12px; margin-top: -2px; }
+.eaten-side { flex: 1; display: flex; align-items: center; gap: 5px; min-height: 24px; min-width: 0; }
+.eaten-side-opp { justify-content: flex-end; }
+.eaten-label { flex-shrink: 0; font-size: 11px; color: #a8967a; letter-spacing: .5px; }
+.eaten-pieces { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.eaten-piece {
+  width: 21px; height: 21px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font: 700 13px/1 "KaiTi", "STKaiti", "Noto Serif SC", serif;
+  color: #b3341f;
+  background: radial-gradient(circle at 35% 30%, #f6e2ba, #dcbc7c 70%, #b78e4d);
+  border: 1px solid #8a6a35;
+  box-shadow: 0 1px 3px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,245,220,.35);
+}
+.eaten-piece.black { color: #22202c; }
+.eaten-piece.dark {
+  color: transparent;
+  background:
+    radial-gradient(circle, rgba(150,52,30,.9) 0 1.6px, transparent 2.2px),
+    radial-gradient(circle, transparent 0 4.6px, rgba(150,52,30,.55) 5px 6px, transparent 6.6px),
+    radial-gradient(circle at 35% 30%, #efd9ae, #d3ac68 70%, #ab8344);
+}
+
 #board { display: block; border-radius: 8px; box-shadow: 0 18px 50px rgba(0,0,0,.55); cursor: pointer; }
 
 .side {

@@ -275,5 +275,29 @@ test('揭棋开局限制认输求和', () => {
   assert(errs.length >= 2 && errs[errs.length - 1].error.includes('7 回合'), '开局求和被拒');
 });
 
+/* ---------- 11. 揭棋吃子区：吃方看到真实身份，被吃方只看到背面 ---------- */
+test('揭棋吃子区按视角隔离', () => {
+  const XQJ = require(path.join(__dirname, '../public/js/rules-jieqi.js'));
+  const a = new FakeConn(), b = new FakeConn();
+  S.route(a, JSON.stringify({ t: 'create', name: '甲', gameType: 'jieqi' }));
+  S.route(b, JSON.stringify({ t: 'join', room: a.roomId, name: '乙', gameType: 'jieqi' }));
+  readyUp(S, a, b);
+  b.wait('start'); a.wait('start');
+  const room = S.rooms.get(a.roomId);
+  /* 黑暗子(0,0) 真实为黑车；红车(1,0) 一步吃掉它 */
+  const hidden = new Uint8Array(90); hidden[0] = 1;
+  const layout = new Int8Array(90); layout[0] = -5;
+  const st = XQJ.stateFromJieqi('r3k4/R8/9/9/9/9/9/9/9/3K5 w', hidden, layout);
+  room.st = st; room.jq = { layout: st.jq.layout, hidden: st.jq.hidden };
+  room.status = 'playing'; room.moveList = []; room.notationList = []; room.rep = []; room.eatLog = [];
+  a.inbox.length = 0; b.inbox.length = 0;
+  S.route(a, JSON.stringify({ t: 'move', from: 9, to: 0 }));
+  const eatenA = a.wait('eaten'), eatenB = b.wait('eaten');
+  assert(eatenA.mine.length === 1 && eatenA.mine[0].piece === -5 && !eatenA.mine[0].dark, '吃方看到被吃暗子的真实身份');
+  assert(eatenA.opp.length === 0, '吃方的对方吃子区为空');
+  assert(eatenB.opp.length === 1 && eatenB.opp[0].dark === true && eatenB.opp[0].piece === 0, '被吃方只看到暗子背面');
+  assert(!JSON.stringify(eatenB).includes('-5'), '被吃方收不到真实身份');
+});
+
 console.log(`\n联机测试：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);

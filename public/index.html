@@ -154,6 +154,18 @@
         </div>
       </div>
 
+      <!-- 揭棋吃子区（仅揭棋显示）：我吃到的暗子显示真实身份；我自己的暗子被吃只显示背面 -->
+      <div class="eaten-bar" id="eaten-bar" style="display:none">
+        <div class="eaten-side">
+          <span class="eaten-label">我吃</span>
+          <div class="eaten-pieces" id="eaten-mine"></div>
+        </div>
+        <div class="eaten-side eaten-side-opp">
+          <span class="eaten-label">对方吃</span>
+          <div class="eaten-pieces" id="eaten-opp"></div>
+        </div>
+      </div>
+
       <!-- 我方信息 -->
       <div class="panel player-card red" id="me-card">
         <div class="avatar" id="me-avatar">帅</div>

@@ -188,6 +188,33 @@
       // 接线契约：必须传 st.jq.hidden 这一份活数组（makeJ 翻子就地改写，渲染才能同步）
       hidden: jq ? G.st.jq.hidden : null,
     }, moveOpts || {}));
+    renderEaten();
+  }
+
+  /* ---------- 揭棋吃子区（JJ 式）：我吃的暗子显示真实身份；我的暗子被吃只显示背面 ---------- */
+  function renderEaten() {
+    const bar = $('eaten-bar');
+    if (!bar) return;
+    const show = G.gameType === 'jieqi' && (G.mode === 'pve' || G.mode === 'pvp');
+    if (!show) { bar.style.display = 'none'; bar.dataset.sig = ''; return; }
+    bar.style.display = 'flex';
+    const e = G.eatenJq || { mine: [], opp: [] };
+    const sig = JSON.stringify(e);
+    if (bar.dataset.sig === sig) return;
+    bar.dataset.sig = sig;
+    fillEaten($('eaten-mine'), e.mine);
+    fillEaten($('eaten-opp'), e.opp);
+  }
+  function fillEaten(box, list) {
+    if (!box) return;
+    box.innerHTML = '';
+    (list || []).forEach((it) => {
+      const d = document.createElement('span');
+      d.className = 'eaten-piece' + (it.dark ? ' dark' : '') + (it.piece < 0 ? ' black' : '');
+      if (!it.dark) d.textContent = XQ.pieceChar(it.piece);
+      d.title = it.dark ? '暗子（身份未知）' : XQ.pieceChar(it.piece);
+      box.appendChild(d);
+    });
   }
 
   /* ---------- 对局流程 ---------- */
@@ -221,6 +248,7 @@
     // 记谱必须取「走子前」局面（make 之后 turn/棋盘已变）
     const notation = jq ? XQJ.moveToChineseJ(G.st, m) : XQ.moveToChinese(G.st, m);
     const cap = G.st.board[to];
+    let capWasDark = false, capTrue = 0;   // 揭棋吃子区：被吃的是否暗子 / 真实身份
     const mover = (G.st.turn === G.mySeat) ? 'me' : 'opp';
     const fenBefore = (G.mode === 'offline') ? XQ.toFEN(G.st) : null;
     const pieceChar = (G.mode === 'offline') ? XQ.pieceChar(G.st.board[from]) : '';
@@ -231,6 +259,8 @@
       const know = G.jq && G.jq.know;
       const preHiddenFrom = G.st.jq.hidden[from], preHiddenTo = G.st.jq.hidden[to];
       const preCapTrue = preHiddenTo ? ((G.jq && G.jq.layout && G.jq.layout[to]) || G.st.board[to]) : 0;
+      capWasDark = !!preHiddenTo;
+      capTrue = preHiddenTo ? preCapTrue : cap;
       const moverSide = sideBefore;
       if (know) G.jq.knowStack.push(jieqiKnowSnapshot(know));
       const r = XQJ.makeJ(G.st, m);
@@ -266,6 +296,12 @@
         ply: G.notations.length, mover, notation, fenBefore, from, to,
         cap: cap || 0, piece: pieceChar, checked: !!checked,
       });
+    }
+    /* 揭棋吃子区：自己吃的暗子显示真实身份；自己暗子被对方吃掉只记「暗」不记身份 */
+    if (cap !== 0 && jq) {
+      if (!G.eatenJq) G.eatenJq = { mine: [], opp: [] };
+      if (sideBefore === G.mySeat) G.eatenJq.mine.push({ piece: capTrue, dark: false });
+      else G.eatenJq.opp.push(capWasDark ? { piece: 0, dark: true } : { piece: cap, dark: false });
     }
     redraw({ animate: true, captured: cap });
     if (flip) setTimeout(() => board.flashFlip(to), 220);   // 金环必须在本着唯一一次 animate setState 之后
@@ -584,6 +620,7 @@
       },
       knowStack: [],
     };
+    G.eatenJq = { mine: [], opp: [] };   // 揭棋吃子区
     G.st = st;
     G.notations = [];
     G.rep = [];   // 重复局面/长将记录（每局重置）
@@ -2316,6 +2353,7 @@
       G.resumingRoom = false;
       G.roomStatus = 'playing';
       applyServerPosition(m);
+      if (G.gameType === 'jieqi') { G.eatenJq = { mine: [], opp: [] }; renderEaten(); }   // 恢复局随后由服务端补发 eaten
       // 恢复局带 notations/lastMove，普通开局为空 → 两者都能正确还原
       G.notations = (m.notations || []).slice();
       G.over = false; G.result = null; G.lastMove = m.lastMove || null; G.mateType = null;
@@ -2342,6 +2380,11 @@
       refreshClocks();
       chatSys((resumed ? '暂停对局已恢复，' : '对局开始，') + '红方先行' + (G.mySeat === 1 ? '，你执红' : '，你执黑'));
       startLocalClock();
+    });
+    net.on('eaten', (m) => {
+      /* 服务端按视角裁剪：mine 里暗子也带真实身份；opp 里自己暗子被吃只有 dark 标记 */
+      G.eatenJq = { mine: m.mine || [], opp: m.opp || [] };
+      renderEaten();
     });
     net.on('move', (m) => {
       board.clearHint();   // 新一步到来：旧的支招箭头 / 看子水印作废
