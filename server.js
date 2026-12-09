@@ -1293,6 +1293,10 @@ function route(conn, raw) {
     case 'undo': {
       const room = rooms.get(conn.roomId);
       if (!room) break;
+      if (room.gameType === 'jieqi') {   // 揭棋不能悔棋（翻子信息不可回滚）
+        conn.send(JSON.stringify({ t: 'error', error: '揭棋不能悔棋' }));
+        break;
+      }
       if (msg.accept === undefined || msg.accept === true) {
         // offer 或 accept
         const seat = seatOf(room, conn.playerId);

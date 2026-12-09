@@ -90,6 +90,8 @@
      * 揭棋不显示支招/沙盘（H 键支招走本机全知流程） */
     $('btn-hint').style.display = (name === 'game' && (G.mode === 'pvp' || jq)) ? 'none' : '';
     $('btn-sandbox').style.display = jq ? 'none' : '';
+    /* 揭棋不能悔棋（翻子信息不可回滚）：人机与联机都隐藏按钮 */
+    $('btn-undo').style.display = jq ? 'none' : '';
     /* 揭棋不显示线下辅助面板，但「📜 历史对局」规格要求保持可见（独立入口） */
     $('btn-history-jq').style.display = jq ? '' : 'none';
     /* 「暂停」只在联机对局里出现（人机/线下/残局没有可恢复的对手） */
@@ -2135,6 +2137,7 @@
     $('btn-sandbox').style.display = jq ? 'none' : '';
     $('btn-history-jq').style.display = jq ? '' : 'none';
     $('btn-hint').style.display = 'none';   // 联机支招只走 H 快捷键
+    $('btn-undo').style.display = jq ? 'none' : '';   // 揭棋不能悔棋
     $('mode-tag').textContent = jq ? '局域网联机 · 揭棋' : '局域网联机';
   }
 
@@ -2669,6 +2672,7 @@
   }
 
   $('btn-undo').onclick = () => {
+    if (G.gameType === 'jieqi') return;   // 揭棋不能悔棋（按钮已隐藏，双保险）
     if (G.mode === 'offline') {
       undoOfflinePly();
       return;
