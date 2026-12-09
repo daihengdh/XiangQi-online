@@ -299,5 +299,29 @@ test('揭棋吃子区按视角隔离', () => {
   assert(!JSON.stringify(eatenB).includes('-5'), '被吃方收不到真实身份');
 });
 
+/* ---------- 12. 互动动作：广播、冷却、白名单 ---------- */
+test('互动动作广播与冷却', () => {
+  const a = new FakeConn(), b = new FakeConn();
+  S.route(a, JSON.stringify({ t: 'create', name: '甲' }));
+  S.route(b, JSON.stringify({ t: 'join', room: a.roomId, name: '乙' }));
+  readyUp(S, a, b);
+  b.wait('start'); a.wait('start');
+  a.inbox.length = 0; b.inbox.length = 0;
+
+  S.route(a, JSON.stringify({ t: 'action', kind: 'like' }));
+  assert(b.wait('action').kind === 'like', '对方收到点赞');
+  assert(a.wait('action').seat === 1, '发送方也收到广播（座位正确）');
+
+  a.inbox.length = 0; b.inbox.length = 0;
+  S.route(a, JSON.stringify({ t: 'action', kind: 'like' }));   // 2 秒冷却内重复
+  assert(!b.inbox.some(m => m.t === 'action'), '冷却中的重复动作被丢弃');
+
+  S.route(a, JSON.stringify({ t: 'action', kind: 'say-haoqi' }));
+  assert(b.wait('action').kind === 'say-haoqi', '快捷语音广播');
+
+  S.route(a, JSON.stringify({ t: 'action', kind: 'hack' }));
+  assert(!b.inbox.some(m => m.kind === 'hack'), '白名单外的动作被拒绝');
+});
+
 console.log(`\n联机测试：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);

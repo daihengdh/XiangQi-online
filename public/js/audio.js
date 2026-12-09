@@ -150,6 +150,24 @@
       osc('triangle', 660, c.currentTime, 0.1, 0.15);
       osc('triangle', 880, c.currentTime + 0.12, 0.14, 0.15);
     },
+    /* 点赞：轻快「叮」 */
+    pop() {
+      const c = ac(); if (!c || !enabled) return;
+      osc('sine', 1500, c.currentTime, 0.06, 0.2, 2100);
+    },
+    /* 鼓掌：一串短噪声脉冲 */
+    clap() {
+      const c = ac(); if (!c || !enabled) return;
+      const t0 = c.currentTime;
+      for (let i = 0; i < 9; i++) noise(t0 + i * 0.045 + Math.random() * 0.02, 0.035, 0.16 + Math.random() * 0.1, 5000);
+    },
+    /* 催一催：叮咚两下 */
+    bell() {
+      const c = ac(); if (!c || !enabled) return;
+      const t = c.currentTime;
+      osc('triangle', 880, t, 0.32, 0.22);
+      osc('triangle', 1174, t + 0.18, 0.5, 0.18);
+    },
   };
 
   /* ---------- 语音播报：预录 mp3（绝杀杀法名 / 将军），与音效开关联动 ---------- */
@@ -160,6 +178,7 @@
     '二鬼拍门': 'erguipaimen', '白脸将': 'bailianjiang', '双将': 'shuangjiang', '海底捞月': 'haidilaoyue',
     '车胜': 'chesheng', '炮胜': 'paosheng', '马胜': 'masheng', '兵胜': 'bingsheng', '绝杀': 'juesha',
     '困毙': 'kungbi', '将军': 'jiangjun',
+    '好棋': 'haoqi', '妙啊': 'miao', '哎呀': 'aiya', '承让': 'chengrang',
   };
   const voiceCache = {};
   let lastVoiceAt = 0;

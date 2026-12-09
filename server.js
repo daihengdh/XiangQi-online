@@ -1144,12 +1144,19 @@ function route(conn, raw) {
       const seat = seatOf(room, conn.playerId);
       if (!seat) break;
       const kind = String(msg.kind || '');
-      if (kind !== 'water' && kind !== 'tomato' && kind !== 'egg') break;
+      /* 互动动作白名单 + 分类冷却：道具 5s / 喝彩 2s（催一催 4s）/ 快捷语音 3s */
+      const CD = {
+        water: 5000, tomato: 5000, egg: 5000, slipper: 5000, cake: 5000, flower: 5000,
+        like: 2000, clap: 2000, knock: 4000,
+        'say-haoqi': 3000, 'say-miao': 3000, 'say-aiya': 3000, 'say-chengrang': 3000,
+      };
+      const cd = CD[kind];
+      if (!cd) break;
       room.actionCd = room.actionCd || {};
       const key = conn.playerId + ':' + kind;
       const now = Date.now();
-      if ((room.actionCd[key] || 0) > now) break;   // 5 秒冷却（服务端强制）
-      room.actionCd[key] = now + 5000;
+      if ((room.actionCd[key] || 0) > now) break;   // 冷却中：静默丢弃，防刷屏
+      room.actionCd[key] = now + cd;
       broadcast(room, {
         t: 'action', kind,
         seat,

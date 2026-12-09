@@ -429,6 +429,10 @@
         myWin ? SFX.S.win() : SFX.S.lose();
       }
     }, 450);
+    /* 结算庆祝：赢棋放烟花、输棋飘落叶（和棋不放；绝杀等 2 秒演出结束后再放） */
+    if (winner !== 0) {
+      setTimeout(() => { if (myWin) FX.fireworks(); else FX.leaves(); }, reason === 'checkmate' ? 2600 : 900);
+    }
     refreshClocks();
   }
 
@@ -2078,17 +2082,20 @@
       });
     })();
 
-    /* 互动动作条：泼水 / 番茄 / 鸡蛋（5 秒本地冷却，服务端同样强制） */
+    /* 互动动作条：道具（5s）/ 喝彩（2-4s）/ 快捷语音（3s）；服务端同样强制冷却 */
     (function bindActionBar() {
       const cd = {};
-      document.querySelectorAll('#action-bar button').forEach(btn => {
+      document.querySelectorAll('#action-bar button, #cheer-bar button, #say-bar button').forEach(btn => {
         btn.onclick = () => {
-          const kind = btn.dataset.act;
+          const kind = btn.dataset.act || (btn.dataset.say ? 'say-' + btn.dataset.say : '');
+          if (!kind) return;
           if (G.mode !== 'pvp' || !G.net || !G.net.connected) return;
           if (cd[kind] && cd[kind] > Date.now()) return;
           SFX.S.click();
           G.net.action(kind);
-          cd[kind] = Date.now() + 5000;
+          const wait = kind.indexOf('say-') === 0 ? 3000 : kind === 'knock' ? 4000
+            : (kind === 'like' || kind === 'clap') ? 2000 : 5000;
+          cd[kind] = Date.now() + wait;
           btn.disabled = true;
           const old = btn.textContent;
           const label = old.replace(/\s+\d+s$/, '');   // 单独存图标+文字，倒计时别把 emoji 抹掉
@@ -2491,7 +2498,33 @@
         FX.emojiBubble(t);
       }
     });
-    net.on('action', (m) => FX.action(m.kind, m.seat));
+    net.on('action', (m) => {
+      const k = m.kind;
+      const senderIsMe = m.seat === G.mySeat;   // 气泡出现在发送者头像旁（我发的在我卡上）
+      if (k === 'like') {
+        FX.cheer(senderIsMe ? 'me' : 'opp', '👍 点赞');
+        SFX.S.pop();
+      } else if (k === 'clap') {
+        FX.cheer(senderIsMe ? 'me' : 'opp', '👏 鼓掌');
+        SFX.S.clap();
+      } else if (k === 'knock') {
+        FX.cheer(senderIsMe ? 'opp' : 'me', '🔔 催一催');
+        FX.shakeCard(senderIsMe ? 'opp' : 'me');
+        SFX.S.bell();
+      } else if (k.indexOf('say-') === 0) {
+        const SAY = {
+          'say-haoqi': ['好棋', '好棋！'], 'say-miao': ['妙啊', '妙啊！'],
+          'say-aiya': ['哎呀', '哎呀！'], 'say-chengrang': ['承让', '承让！'],
+        };
+        const hit = SAY[k];
+        if (hit) {
+          FX.cheer(senderIsMe ? 'me' : 'opp', hit[1]);
+          SFX.voice(hit[0]);
+        }
+      } else {
+        FX.action(k, m.seat);
+      }
+    });
     net.on('draw-offer', (m) => {
       if (m.from === net.myId) { chatSys('已发出求和请求'); return; }
       SFX.S.ask();

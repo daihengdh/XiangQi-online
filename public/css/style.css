@@ -284,14 +284,41 @@ body {
 }
 .emoji-bar button:hover { background: #ffefc0; }
 
-/* 互动动作条（联机聊天列内）：泼水 / 番茄 / 鸡蛋 */
-.action-bar { display: flex; gap: 6px; margin-top: 8px; }
+/* 互动动作条（联机聊天列内）：泼水 / 番茄 / 鸡蛋 / 拖鞋 / 蛋糕 / 献花 */
+.action-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .action-bar button {
-  flex: 1; font: inherit; font-size: 13.5px; padding: 7px 0; border-radius: 8px; cursor: pointer;
+  flex: 1 1 30%; font: inherit; font-size: 13.5px; padding: 7px 0; border-radius: 8px; cursor: pointer;
   background: linear-gradient(180deg, #6b4a26, #4a3115); color: #f5e7c5; border: 1px solid #9a7038;
 }
 .action-bar button:hover:not(:disabled) { filter: brightness(1.18); }
 .action-bar button:disabled { opacity: .5; cursor: default; }
+.say-bar button { flex: 1 1 22%; font-size: 12.5px; padding: 6px 0; }
+
+/* 头像旁互动气泡（点赞/鼓掌/催一催/快捷语音） */
+.fx-cheer {
+  position: absolute; transform: translate(-50%, -100%);
+  background: rgba(30, 22, 14, .93); color: #ffd34d; border: 1px solid #9a7038;
+  padding: 6px 13px; border-radius: 14px; font-size: 15px; font-weight: 700;
+  white-space: nowrap; pointer-events: none; z-index: 60;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .55);
+  animation: cheer-pop 1.8s ease-out forwards;
+}
+@keyframes cheer-pop {
+  0% { opacity: 0; transform: translate(-50%, -80%) scale(.5); }
+  14% { opacity: 1; transform: translate(-50%, -100%) scale(1.08); }
+  24% { transform: translate(-50%, -100%) scale(1); }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -130%) scale(.95); }
+}
+/* 催一催：头像卡抖动 */
+.fx-shake { animation: fx-shake .42s ease-in-out; }
+@keyframes fx-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
 
 /* 三栏时中屏收窄右侧面板与间距，保证 1280 宽桌面不出横向滚动条 */
 @media (max-width: 1400px) and (min-width: 901px) {

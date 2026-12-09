@@ -215,9 +215,12 @@
     water:  { main: '#4fc3f7', sub: '#b3e5fc', n: 90, spMin: 4, spMax: 11, grav: 0.34, rMin: 2, rMax: 6, arc: 100 },
     tomato: { main: '#e53935', sub: '#ff8a80', n: 70, spMin: 6, spMax: 13, grav: 0.5,  rMin: 2.5, rMax: 7, arc: 70 },
     egg:    { main: '#f2b10a', sub: '#fff8dc', n: 80, spMin: 3, spMax: 9,  grav: 0.42, rMin: 2.5, rMax: 8, arc: 85, edge: 'rgba(150,105,10,.6)' },
+    slipper:{ main: '#8d6e63', sub: '#d7ccc8', n: 60, spMin: 4, spMax: 10, grav: 0.45, rMin: 2, rMax: 5, arc: 80 },
+    cake:   { main: '#f8bbd0', sub: '#fff8e1', n: 80, spMin: 3, spMax: 10, grav: 0.4,  rMin: 2, rMax: 6, arc: 95 },
   };
 
   function action(kind, seat) {
+    if (kind === 'flower') return flowerRain();
     const l = layer();
     if (!l) return;
     const st = ACTION_STYLE[kind] || ACTION_STYLE.water;
@@ -268,6 +271,24 @@
           ctx.beginPath();
           ctx.moveTo(x, y - 8); ctx.lineTo(x + 6, y - 13); ctx.lineTo(x + 1, y - 10);
           ctx.closePath(); ctx.fill();
+        } else if (kind === 'slipper') {
+          // 拖鞋：旋转的椭圆鞋底 + 鞋带
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(-0.6 + k * 1.3);
+          ctx.fillStyle = '#8d6e63';
+          ctx.beginPath(); ctx.ellipse(0, 0, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#5d4037'; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.moveTo(-5, -4); ctx.quadraticCurveTo(0, -7, 5, -4); ctx.stroke();
+          ctx.restore();
+        } else if (kind === 'cake') {
+          // 蛋糕：粉色糕体 + 奶油顶 + 樱桃
+          ctx.fillStyle = '#f8bbd0';
+          ctx.fillRect(x - 8, y - 5, 16, 10);
+          ctx.fillStyle = '#fff8e1';
+          ctx.beginPath(); ctx.arc(x, y - 5, 8, Math.PI, 0); ctx.fill();
+          ctx.fillStyle = '#e53935';
+          ctx.beginPath(); ctx.arc(x, y - 11, 2.4, 0, Math.PI * 2); ctx.fill();
         } else {
           // 鸡蛋：蛋白椭圆 + 蛋黄（浅色盘面上加描边保证可见）
           ctx.globalAlpha = 1; ctx.fillStyle = st.sub;
@@ -316,7 +337,183 @@
     })(t0);
   }
 
+  /* ---------- 献花：花瓣雨（全屏飘落，不挡交互） ---------- */
+  function flowerRain() {
+    const l = layer();
+    if (!l) return;
+    const cv = document.createElement('canvas');
+    cv.width = window.innerWidth; cv.height = window.innerHeight;
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    l.appendChild(cv);
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const COLORS = ['#ff8fb1', '#ffc2d1', '#ff5d8f', '#fff0f3', '#e86a92'];
+    const parts = [];
+    for (let i = 0; i < 64; i++) {
+      parts.push({
+        x: Math.random() * W, y: -20 - Math.random() * H * 0.4,
+        vx: (Math.random() - 0.5) * 0.6, vy: 1.6 + Math.random() * 2.2,
+        rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.09,
+        r: 3 + Math.random() * 4, c: COLORS[(Math.random() * COLORS.length) | 0],
+        sway: Math.random() * Math.PI * 2,
+      });
+    }
+    const t0 = performance.now();
+    (function frame(now) {
+      const el = (now - t0) / 1000;
+      if (el > 2.4) { cv.remove(); return; }
+      ctx.clearRect(0, 0, W, H);
+      for (const p of parts) {
+        p.sway += 0.03;
+        p.x += p.vx + Math.sin(p.sway) * 0.5;
+        p.y += p.vy;
+        p.rot += p.vr;
+        if (p.y > H + 20) { p.y = -20; p.x = Math.random() * W; }
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = p.c;
+        ctx.beginPath(); ctx.ellipse(0, 0, p.r, p.r * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      requestAnimationFrame(frame);
+    })(t0);
+  }
+
+  /* 头像旁互动气泡：side='me'|'opp'（视角侧） */
+  function cheer(side, text) {
+    const l = layer();
+    if (!l) return;
+    const el = document.getElementById(side === 'me' ? 'me-card' : 'opp-card');
+    const b = document.createElement('div');
+    b.className = 'fx-cheer';
+    b.textContent = text;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      b.style.left = (r.left + r.width * 0.5) + 'px';
+      b.style.top = Math.max(24, r.top - 6) + 'px';
+    } else {
+      b.style.left = '50%';
+      b.style.top = '25%';
+    }
+    l.appendChild(b);
+    setTimeout(() => b.remove(), 1900);
+  }
+
+  /* 催一催：头像卡抖动 */
+  function shakeCard(side) {
+    const el = document.getElementById(side === 'me' ? 'me-card' : 'opp-card');
+    if (!el) return;
+    el.classList.remove('fx-shake');
+    void el.offsetWidth;   // 强制重排，连续点击也能重新播放动画
+    el.classList.add('fx-shake');
+    setTimeout(() => el.classList.remove('fx-shake'), 460);
+  }
+
+  /* 结算烟花：全屏多轮爆炸 */
+  function fireworks() {
+    const l = layer();
+    if (!l) return;
+    const cv = document.createElement('canvas');
+    cv.width = window.innerWidth; cv.height = window.innerHeight;
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    l.appendChild(cv);
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const parts = [];
+    const flashes = [];   // 爆炸中心光球（让烟花有「炸开」的瞬间感）
+    const COLORS = ['#ffd34d', '#ff6b6b', '#4fc3f7', '#7ee877', '#ff9f43', '#e056fd', '#ffffff'];
+    function burst(cx, cy, n) {
+      const c = COLORS[(Math.random() * COLORS.length) | 0];
+      flashes.push({ x: cx, y: cy, life: 1 });
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, sp = 2.4 + Math.random() * 6;
+        parts.push({
+          x: cx, y: cy, px: cx, py: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          life: 1, c: Math.random() < 0.25 ? '#fff' : c, r: 1.4 + Math.random() * 2.2,
+        });
+      }
+    }
+    const bursts = [0, 180, 360, 540, 760, 980].map((t, i) => ({
+      t, x: W * (0.12 + Math.random() * 0.76), y: H * (0.1 + Math.random() * 0.42), n: 70 + i * 10,
+    }));
+    const t0 = performance.now();
+    (function frame(now) {
+      const el = now - t0;
+      if (el > 3000) { cv.remove(); return; }
+      ctx.clearRect(0, 0, W, H);
+      for (const b of bursts) if (el >= b.t && !b.done) { b.done = true; burst(b.x, b.y, b.n); }
+      for (const f of flashes) {
+        f.life -= 0.055;
+        if (f.life <= 0) continue;
+        const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 95);
+        g.addColorStop(0, 'rgba(255,255,230,' + (0.6 * f.life).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(255,180,80,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(f.x, f.y, 95, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const p of parts) {
+        const ox = p.x, oy = p.y;
+        p.x += p.vx; p.y += p.vy; p.vy += 0.04; p.vx *= 0.985; p.life -= 0.008;
+        if (p.life <= 0) continue;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.strokeStyle = p.c;
+        ctx.lineWidth = Math.max(1.6, p.r * 1.15);
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(p.x, p.y); ctx.stroke();   // 拖尾
+      }
+      ctx.globalAlpha = 1;
+      requestAnimationFrame(frame);
+    })(t0);
+  }
+
+  /* 结算落叶（输棋）：绿叶/黄叶飘落 */
+  function leaves() {
+    const l = layer();
+    if (!l) return;
+    const cv = document.createElement('canvas');
+    cv.width = window.innerWidth; cv.height = window.innerHeight;
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    l.appendChild(cv);
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const COLORS = ['#8d9e5b', '#b5a642', '#c98b3a', '#6e8b4a'];
+    const parts = [];
+    for (let i = 0; i < 34; i++) {
+      parts.push({
+        x: Math.random() * W, y: -20 - Math.random() * H * 0.5,
+        vx: (Math.random() - 0.5) * 0.8, vy: 1.2 + Math.random() * 1.8,
+        rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.1,
+        r: 3.5 + Math.random() * 3.5, c: COLORS[(Math.random() * COLORS.length) | 0],
+        sway: Math.random() * Math.PI * 2,
+      });
+    }
+    const t0 = performance.now();
+    (function frame(now) {
+      const el = (now - t0) / 1000;
+      if (el > 2.6) { cv.remove(); return; }
+      ctx.clearRect(0, 0, W, H);
+      for (const p of parts) {
+        p.sway += 0.025;
+        p.x += p.vx + Math.sin(p.sway) * 0.7;
+        p.y += p.vy;
+        p.rot += p.vr;
+        if (p.y > H + 20) { p.y = -20; p.x = Math.random() * W; }
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = p.c;
+        ctx.beginPath(); ctx.ellipse(0, 0, p.r, p.r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      requestAnimationFrame(frame);
+    })(t0);
+  }
+
   root.FX = {
-    clear, banner, slash, ripple, eatWord, mate, result, emojiBubble, action, MATE_STYLES,
+    clear, banner, slash, ripple, eatWord, mate, result, emojiBubble, action,
+    cheer, shakeCard, fireworks, leaves, flowerRain, MATE_STYLES,
   };
 })(window);
