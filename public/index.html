@@ -192,6 +192,25 @@
     </div>
 
     <div class="side">
+      <!-- 人机互动条（人机/残局显示）：动作本地播放，不联网 -->
+      <div class="panel" id="ai-action-panel" style="display:none">
+        <div class="panel-title">互动</div>
+        <div class="action-bar" id="ai-action-bar">
+          <button data-act="slipper" title="扔拖鞋">🩴</button>
+          <button data-act="cake" title="砸蛋糕">🎂</button>
+          <button data-act="flower" title="献花">💐</button>
+          <button data-act="like" title="点赞">👍</button>
+          <button data-act="clap" title="鼓掌">👏</button>
+          <button data-act="knock" title="催一催">🔔</button>
+        </div>
+        <div class="action-bar say-bar" id="ai-say-bar">
+          <button data-say="haoqi">好棋！</button>
+          <button data-say="miao">妙啊！</button>
+          <button data-say="aiya">哎呀！</button>
+          <button data-say="chengrang">承让！</button>
+        </div>
+      </div>
+
       <!-- 残局关卡提示条 -->
       <div class="eg-bar" id="eg-bar">
         <div class="eg-bar-title" id="eg-bar-title">残局</div>

@@ -293,6 +293,8 @@ body {
 .action-bar button:hover:not(:disabled) { filter: brightness(1.18); }
 .action-bar button:disabled { opacity: .5; cursor: default; }
 .say-bar button { flex: 1 1 22%; font-size: 12.5px; padding: 6px 0; }
+#ai-action-panel .action-bar button { font-size: 15px; padding: 6px 0; }
+#ai-action-panel .say-bar button { font-size: 12.5px; padding: 5px 0; }
 
 /* 头像旁互动气泡（点赞/鼓掌/催一催/快捷语音） */
 .fx-cheer {

@@ -96,6 +96,8 @@
     $('btn-history-jq').style.display = jq ? '' : 'none';
     /* 「暂停」只在联机对局里出现（人机/线下/残局没有可恢复的对手） */
     $('btn-pause').style.display = (name === 'game' && G.mode === 'pvp') ? '' : 'none';
+    /* 人机互动条：人机与残局显示（本地播放特效）；联机用左侧聊天面板里的那套 */
+    $('ai-action-panel').style.display = (name === 'game' && (G.mode === 'pve' || G.mode === 'endgame')) ? '' : 'none';
     $('mode-tag').textContent = name === 'lobby' ? '大厅'
       : (G.mode === 'pve' ? (G.gameType === 'jieqi' ? '揭棋 · 人机' : '人机对战')
         : G.mode === 'endgame' ? '残局闯关'
@@ -303,6 +305,10 @@
       if (sideBefore === G.mySeat) G.eatenJq.mine.push({ piece: capTrue, dark: false });
       else G.eatenJq.opp.push(capWasDark ? { piece: 0, dark: true } : { piece: cap, dark: false });
     }
+    /* 人机：吃子后 AI 偶尔点评（玩家吃子夸「好棋」，AI 吃子说「承让」） */
+    if (cap !== 0 && (G.mode === 'pve' || G.mode === 'endgame')) {
+      aiMaybeTalk(sideBefore === G.mySeat ? 'praise' : 'boast');
+    }
     redraw({ animate: true, captured: cap });
     if (flip) setTimeout(() => board.flashFlip(to), 220);   // 金环必须在本着唯一一次 animate setState 之后
     clearJieqiHintUI();   // 走子后收起支招箭头 / 看子水印 / 「支招中」提示（普通象棋也清箭头）
@@ -432,6 +438,13 @@
     /* 结算庆祝：赢棋放烟花、输棋飘落叶（和棋不放；绝杀等 2 秒演出结束后再放） */
     if (winner !== 0) {
       setTimeout(() => { if (myWin) FX.fireworks(); else FX.leaves(); }, reason === 'checkmate' ? 2600 : 900);
+    }
+    /* 人机：AI 输了说「哎呀」，赢了说「承让」（气泡在 AI 头像旁） */
+    if ((G.mode === 'pve' || G.mode === 'endgame') && winner !== 0) {
+      setTimeout(() => {
+        if (myWin) { FX.cheer('opp', '哎呀！'); SFX.voice('哎呀'); }
+        else { FX.cheer('opp', '承让！'); SFX.voice('承让'); }
+      }, reason === 'checkmate' ? 2500 : 1200);
     }
     refreshClocks();
   }
@@ -2082,17 +2095,64 @@
       });
     })();
 
-    /* 互动动作条：道具（5s）/ 喝彩（2-4s）/ 快捷语音（3s）；服务端同样强制冷却 */
+    /* 互动动作统一播放：联机收到广播 / 人机本地点击都走这里 */
+    function playAction(kind, seat, fromMe) {
+      const senderSide = fromMe ? 'me' : 'opp';   // 气泡出现在发送者头像旁
+      if (kind === 'like') {
+        FX.cheer(senderSide, '👍 点赞');
+        SFX.S.pop();
+      } else if (kind === 'clap') {
+        FX.cheer(senderSide, '👏 鼓掌');
+        SFX.S.clap();
+      } else if (kind === 'knock') {
+        FX.cheer(fromMe ? 'opp' : 'me', '🔔 催一催');
+        FX.shakeCard(fromMe ? 'opp' : 'me');
+        SFX.S.bell();
+      } else if (kind.indexOf('say-') === 0) {
+        const SAY = {
+          'say-haoqi': ['好棋', '好棋！'], 'say-miao': ['妙啊', '妙啊！'],
+          'say-aiya': ['哎呀', '哎呀！'], 'say-chengrang': ['承让', '承让！'],
+        };
+        const hit = SAY[kind];
+        if (hit) {
+          FX.cheer(senderSide, hit[1]);
+          SFX.voice(hit[0]);
+        }
+      } else {
+        FX.action(kind, seat);
+      }
+    }
+
+    /* AI 互动：吃子后偶尔说一句（12 秒内最多一次，30% 概率），避免每步都吵 */
+    let aiTalkAt = 0;
+    function aiMaybeTalk(type) {
+      if (Date.now() - aiTalkAt < 12000) return;
+      if (Math.random() > 0.3) return;
+      aiTalkAt = Date.now();
+      setTimeout(() => {
+        if (G.mode !== 'pve' && G.mode !== 'endgame') return;
+        if (type === 'praise') { FX.cheer('opp', '好棋！'); SFX.voice('好棋'); }
+        else { FX.cheer('opp', '承让！'); SFX.voice('承让'); }
+      }, 800);
+    }
+
+    /* 互动动作条：联机走服务端广播；人机/残局本地直接播放 */
     (function bindActionBar() {
       const cd = {};
-      document.querySelectorAll('#action-bar button, #cheer-bar button, #say-bar button').forEach(btn => {
+      const SEL = '#action-bar button, #cheer-bar button, #say-bar button, #ai-action-bar button, #ai-say-bar button';
+      document.querySelectorAll(SEL).forEach(btn => {
         btn.onclick = () => {
           const kind = btn.dataset.act || (btn.dataset.say ? 'say-' + btn.dataset.say : '');
           if (!kind) return;
-          if (G.mode !== 'pvp' || !G.net || !G.net.connected) return;
+          if (G.mode === 'pvp') {
+            if (!G.net || !G.net.connected) return;
+          } else if (G.mode !== 'pve' && G.mode !== 'endgame') {
+            return;
+          }
           if (cd[kind] && cd[kind] > Date.now()) return;
           SFX.S.click();
-          G.net.action(kind);
+          if (G.mode === 'pvp') G.net.action(kind);
+          else playAction(kind, G.mySeat, true);
           const wait = kind.indexOf('say-') === 0 ? 3000 : kind === 'knock' ? 4000
             : (kind === 'like' || kind === 'clap') ? 2000 : 5000;
           cd[kind] = Date.now() + wait;
@@ -2498,33 +2558,7 @@
         FX.emojiBubble(t);
       }
     });
-    net.on('action', (m) => {
-      const k = m.kind;
-      const senderIsMe = m.seat === G.mySeat;   // 气泡出现在发送者头像旁（我发的在我卡上）
-      if (k === 'like') {
-        FX.cheer(senderIsMe ? 'me' : 'opp', '👍 点赞');
-        SFX.S.pop();
-      } else if (k === 'clap') {
-        FX.cheer(senderIsMe ? 'me' : 'opp', '👏 鼓掌');
-        SFX.S.clap();
-      } else if (k === 'knock') {
-        FX.cheer(senderIsMe ? 'opp' : 'me', '🔔 催一催');
-        FX.shakeCard(senderIsMe ? 'opp' : 'me');
-        SFX.S.bell();
-      } else if (k.indexOf('say-') === 0) {
-        const SAY = {
-          'say-haoqi': ['好棋', '好棋！'], 'say-miao': ['妙啊', '妙啊！'],
-          'say-aiya': ['哎呀', '哎呀！'], 'say-chengrang': ['承让', '承让！'],
-        };
-        const hit = SAY[k];
-        if (hit) {
-          FX.cheer(senderIsMe ? 'me' : 'opp', hit[1]);
-          SFX.voice(hit[0]);
-        }
-      } else {
-        FX.action(k, m.seat);
-      }
-    });
+    net.on('action', (m) => playAction(m.kind, m.seat, m.seat === G.mySeat));
     net.on('draw-offer', (m) => {
       if (m.from === net.myId) { chatSys('已发出求和请求'); return; }
       SFX.S.ask();
