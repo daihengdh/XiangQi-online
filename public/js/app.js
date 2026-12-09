@@ -422,7 +422,10 @@
         setTimeout(() => (myWin ? SFX.S.win() : SFX.S.lose()), 2000);
       } else {
         FX.result(winner, reason, null, buttons, subText);
-        if (reason === 'stalemate') FX.banner('困毙', { hold: 1200 });
+        if (reason === 'stalemate') {
+          FX.banner('困毙', { hold: 1200 });
+          setTimeout(() => SFX.voice('困毙'), 600);   // 等胜负音效播一段后再读，避免叠
+        }
         myWin ? SFX.S.win() : SFX.S.lose();
       }
     }, 450);

@@ -159,7 +159,7 @@
     '卧槽马': 'wocaoma', '挂角马': 'guajiaoma', '高吊马': 'gaodiaoma', '小卒刺将': 'xiaozucijiang',
     '二鬼拍门': 'erguipaimen', '白脸将': 'bailianjiang', '双将': 'shuangjiang', '海底捞月': 'haidilaoyue',
     '车胜': 'chesheng', '炮胜': 'paosheng', '马胜': 'masheng', '兵胜': 'bingsheng', '绝杀': 'juesha',
-    '将军': 'jiangjun',
+    '困毙': 'kungbi', '将军': 'jiangjun',
   };
   const voiceCache = {};
   let lastVoiceAt = 0;
