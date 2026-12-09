@@ -321,6 +321,7 @@
       finishGame(repVerdict.winner, repVerdict.reason, null);
     } else if (checked) {
       setTimeout(() => { FX.banner('将军！', { cls: 'check' }); SFX.S.check(); }, 260);
+      setTimeout(() => SFX.voice('将军'), 640);
     }
     renderNotation();
     refreshClocks();
@@ -415,6 +416,7 @@
         // 绝杀全屏演出（按杀法分类：重炮！！/ 马后炮！！…）
         SFX.S.mate();
         FX.mate(winner, mateType);
+        setTimeout(() => SFX.voice(mateType || '绝杀'), 700);   // 鼓声后播报杀法名
         if (mateType) FX.banner(mateType + '！！', { cls: 'check', hold: 1400 });
         setTimeout(() => FX.result(winner, reason, mateType, buttons, subText), 2000);
         setTimeout(() => (myWin ? SFX.S.win() : SFX.S.lose()), 2000);
@@ -2427,7 +2429,7 @@
         }
       }
       if (m.clocks) G.clocks = { red: m.clocks.red, black: m.clocks.black };
-      if (m.checked) { setTimeout(() => { FX.banner('将军！', { cls: 'check' }); SFX.S.check(); }, 300); }
+      if (m.checked) { setTimeout(() => { FX.banner('将军！', { cls: 'check' }); SFX.S.check(); }, 300); setTimeout(() => SFX.voice('将军'), 680); }
       renderNotation();
       refreshClocks();
       if (m.end) finishGame(m.end.winner, m.end.reason, m.end.mateType);

@@ -152,5 +152,34 @@
     },
   };
 
-  root.SFX = { S, on };
+  /* ---------- 语音播报：预录 mp3（绝杀杀法名 / 将军），与音效开关联动 ---------- */
+  const VOICE_FILE = {
+    '重炮': 'zhongpao', '马后炮': 'mahoupao', '天地炮': 'tiandipao', '沉底炮': 'chendipao',
+    '夹车炮': 'jiachepao', '双车错': 'shuangchecuo', '铁门栓': 'tiemenshuan', '闷宫': 'mengong',
+    '卧槽马': 'wocaoma', '挂角马': 'guajiaoma', '高吊马': 'gaodiaoma', '小卒刺将': 'xiaozucijiang',
+    '二鬼拍门': 'erguipaimen', '白脸将': 'bailianjiang', '双将': 'shuangjiang', '海底捞月': 'haidilaoyue',
+    '车胜': 'chesheng', '炮胜': 'paosheng', '马胜': 'masheng', '兵胜': 'bingsheng', '绝杀': 'juesha',
+    '将军': 'jiangjun',
+  };
+  const voiceCache = {};
+  let lastVoiceAt = 0;
+  function voice(name) {
+    if (!enabled) return;
+    if (name === '将军' && Date.now() - lastVoiceAt < 2200) return;   // 连续将军不重复播报
+    const stem = VOICE_FILE[name] || 'juesha';
+    lastVoiceAt = Date.now();
+    let a = voiceCache[stem];
+    if (!a) {
+      a = new Audio('audio/voice/' + stem + '.mp3');
+      a.preload = 'auto';
+      voiceCache[stem] = a;
+    }
+    try {
+      a.currentTime = 0;
+      const p = a.play();
+      if (p && p.catch) p.catch(() => {});   // 自动播放被拦/解码失败：静默，不影响棋局
+    } catch (e) { /* 同上 */ }
+  }
+
+  root.SFX = { S, on, voice };
 })(window);
