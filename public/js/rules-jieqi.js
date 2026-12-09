@@ -11,7 +11,7 @@
  *   - 明仕/士可出九宫斜走一步；明相/象可过河走田字（仍塞象眼）；
  *     暗仕/暗相仍受九宫/不过河限制
  *   - 任何着法不得送将、不得亮将（将帅照面）
- *   - idlePlies：连续「无吃子且无翻子」的步数，>=120 判和
+ *   - idlePlies：连续「无吃子且无翻子」的步数，>=80（40 回合）判和
  */
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) module.exports = factory(require('./rules.js'));
@@ -349,14 +349,14 @@
     return true;
   }
 
-  /* 对局状态：无着法=将死/困毙（负）；120 步无吃无翻=和；仅剩将帅=和 */
+  /* 对局状态：无着法=将死/困毙（负）；40 回合（80 步）无吃无翻=和；仅剩将帅=和 */
   function statusJ(st) {
     const moves = legalMovesJ(st);
     if (!moves.length) {
       const side = st.turn;
       return { over: true, winner: -side, reason: inCheckJ(st, side) ? 'checkmate' : 'stalemate' };
     }
-    if (st.jq.idlePlies >= 120) return { over: true, winner: 0, reason: 'sixty' };
+    if (st.jq.idlePlies >= 80) return { over: true, winner: 0, reason: 'sixty' };
     if (onlyKings(st)) return { over: true, winner: 0, reason: 'bare' };
     return { over: false };
   }

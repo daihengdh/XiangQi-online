@@ -197,6 +197,7 @@
     hideJieqiPeek();
     G.st = XQ.stateFromFEN(XQ.START_FEN);
     G.notations = [];
+    G.rep = [];   // 重复局面/长将记录（每局重置）
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
     G.clocks = { red: 900000, black: 900000 };
     G.clockWarned = false;
@@ -224,12 +225,13 @@
     const fenBefore = (G.mode === 'offline') ? XQ.toFEN(G.st) : null;
     const pieceChar = (G.mode === 'offline') ? XQ.pieceChar(G.st.board[from]) : '';
     let flip = 0;
+    const sideBefore = G.st.turn;   // make 前记下走子方（重复局面/长将记录要用）
     if (jq) {
       /* 揭棋：走子前先记下暗置信息，供 AI 知识集（翻出的身份公开 / 吃暗子的身份只有吃方知道） */
       const know = G.jq && G.jq.know;
       const preHiddenFrom = G.st.jq.hidden[from], preHiddenTo = G.st.jq.hidden[to];
       const preCapTrue = preHiddenTo ? ((G.jq && G.jq.layout && G.jq.layout[to]) || G.st.board[to]) : 0;
-      const moverSide = G.st.turn;
+      const moverSide = sideBefore;
       if (know) G.jq.knowStack.push(jieqiKnowSnapshot(know));
       const r = XQJ.makeJ(G.st, m);
       flip = r.flip;
@@ -245,8 +247,20 @@
     G.notations.push(notation);
     G.lastMove = { from, to };
 
+    const checkedNow = jq ? XQJ.inCheckJ(G.st, G.st.turn) : XQ.inCheck(G.st, G.st.turn);
     const st1 = jq ? XQJ.statusJ(G.st) : XQ.status(G.st);
-    const checked = st1.over ? false : (jq ? XQJ.inCheckJ(G.st, G.st.turn) : XQ.inCheck(G.st, G.st.turn));
+    const checked = st1.over ? false : checkedNow;
+    /* 重复局面/长将（本地人机/线下；联机由服务端权威判定）：同一局面第三次出现，
+     * 长将方判负，否则判和。将死/困毙优先，所以只在 st1 未结束时裁决。 */
+    let repVerdict = null;
+    if (G.mode !== 'pvp') {
+      if (!G.rep) G.rep = [];
+      const repKey = jq
+        ? XQ.toFEN(G.st) + '|' + G.st.jq.hidden.join('') + '|' + G.st.turn
+        : XQ.toFEN(G.st) + '|' + G.st.turn;
+      G.rep.push({ key: repKey, mover: sideBefore, checked: checkedNow });
+      if (!st1.over) repVerdict = XQ.repVerdict(G.rep);
+    }
     if (G.mode === 'offline') {
       G.offlineLog.push({
         ply: G.notations.length, mover, notation, fenBefore, from, to,
@@ -262,9 +276,13 @@
     FX.ripple(toXY);
     if (cap !== 0) setTimeout(() => FX.slash(board.xy(to)), 130);
     SFX.S.drop();
+    if (flip) setTimeout(() => SFX.S.flip(), 230);          // 揭棋翻子声（与金环同步）
     if (cap !== 0) setTimeout(() => SFX.S.capture(), 140);
+    if (cap !== 0 && jq) setTimeout(() => FX.eatWord(toXY), 180);   // 揭棋吃子「吃」大字
     if (st1.over) {
       finishGame(st1.winner, st1.reason, (st1.reason === 'checkmate' && !jq) ? XQ.detectMateType(G.st) : null);
+    } else if (repVerdict) {
+      finishGame(repVerdict.winner, repVerdict.reason, null);
     } else if (checked) {
       setTimeout(() => { FX.banner('将军！', { cls: 'check' }); SFX.S.check(); }, 260);
     }
@@ -355,7 +373,7 @@
     });
 
     // 揭棋的「六十回合」含翻子在内不计，文案说明无吃子也无翻子（普通象棋不改）
-    const subText = (reason === 'sixty' && G.gameType === 'jieqi') ? '六十回合无吃子无翻子' : null;
+    const subText = (reason === 'sixty' && G.gameType === 'jieqi') ? '四十回合无吃子无翻子' : null;
     setTimeout(() => {
       if (reason === 'checkmate') {
         // 绝杀全屏演出（按杀法分类：重炮！！/ 马后炮！！…）
@@ -568,6 +586,7 @@
     };
     G.st = st;
     G.notations = [];
+    G.rep = [];   // 重复局面/长将记录（每局重置）
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
     G.clocks = { red: 900000, black: 900000 };
     G.clockWarned = false;
@@ -765,6 +784,7 @@
     XQ.unmake(G.st);
     G.notations.pop();
     G.offlineLog.pop();
+    if (G.rep) G.rep.length = Math.min(G.rep.length, G.notations.length);   // 悔棋同步裁掉重复局面记录
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
     G.offlineFinalFEN = null;
     FX.clear();
@@ -788,6 +808,7 @@
     G.aiSeat = 0;
     G.st = XQ.stateFromFEN(initFen || XQ.START_FEN);   // 识图导入可从任意局面开局
     G.notations = [];
+    G.rep = [];   // 重复局面/长将记录（每局重置）
     G.offlineLog = [];
     G.offlineFinalFEN = null;
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
@@ -1905,6 +1926,7 @@
     G.aiLevel = 5;                        // 残局防守用最高档（负残局方全力挣扎）
     G.st = XQ.stateFromFEN(lv.fen);
     G.notations = [];
+    G.rep = [];   // 重复局面/长将记录（每局重置）
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
     G.clocks = { red: 900000, black: 900000 };
     G.clockWarned = false;
@@ -2339,8 +2361,10 @@
         if (m.flip && m.flip.sq != null) setTimeout(() => board.flashFlip(m.flip.sq), 220);
         FX.ripple(board.xy(m.to));
         SFX.S.drop();
+        if (m.flip) setTimeout(() => SFX.S.flip(), 230);
         if (capVisible !== 0) {
           setTimeout(() => { FX.slash(board.xy(m.to)); SFX.S.capture(); }, 130);
+          setTimeout(() => FX.eatWord(board.xy(m.to)), 180);
         }
       } else {
         // 若是自己走的（本地已乐观应用），跳过重复应用
@@ -2650,6 +2674,7 @@
     XQ.unmake(G.st);
     G.notations.pop();
     G.offlineLog.pop();
+    if (G.rep) G.rep.length = Math.min(G.rep.length, G.notations.length);   // 悔棋同步裁掉重复局面记录
     G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
     G.offlineFinalFEN = null;
     FX.clear();
@@ -2693,6 +2718,7 @@
         }
         G.notations.pop();
       }
+      if (G.rep) G.rep.length = Math.min(G.rep.length, G.notations.length);   // 悔棋同步裁掉重复局面记录
       G.over = false; G.result = null; G.lastMove = null; G.mateType = null;
       FX.clear();
       board.clearHint();
@@ -2727,6 +2753,11 @@
 
   $('btn-resign').onclick = () => {
     if (G.over) return;
+    /* 揭棋规则：认输/求和须开局 7 回合（14 步）后；服务端也会再拦一次 */
+    if (G.gameType === 'jieqi' && G.mode === 'pvp' && G.notations.length < 14) {
+      showHintToast('揭棋开局 7 回合后才能认输或求和', 2500);
+      return;
+    }
     if (G.mode === 'pve') {
       SFX.S.click();
       finishGame(G.aiSeat, 'resign');
@@ -2739,6 +2770,10 @@
 
   $('btn-draw').onclick = () => {
     if (G.mode !== 'pvp' || G.over) return;
+    if (G.gameType === 'jieqi' && G.notations.length < 14) {
+      showHintToast('揭棋开局 7 回合后才能认输或求和', 2500);
+      return;
+    }
     if (!G.net || !G.net.connected) return;
     SFX.S.click();
     G.net.drawOffer();

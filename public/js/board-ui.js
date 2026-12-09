@@ -402,16 +402,16 @@
       ctx.strokeStyle = 'rgba(90,58,20,.85)';
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.beginPath(); ctx.arc(x, y, r - 6.5, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(90,58,20,.4)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
 
-      // 中央「？」
-      ctx.fillStyle = '#5a3a14';
-      ctx.font = '700 27px "KaiTi", "STKaiti", "Noto Serif SC", "SimKai", serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('？', x, y + 1);
+      // 中央同心圆纹样（JJ 揭棋式暗子背面：不露任何兵种信息）
+      ctx.strokeStyle = 'rgba(150,52,30,.62)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(x, y, r * 0.58, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(150,52,30,.4)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(x, y, r * 0.36, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(150,52,30,.75)';
+      ctx.beginPath(); ctx.arc(x, y, r * 0.14, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
 

@@ -70,6 +70,19 @@
     setTimeout(() => r.remove(), 700);
   }
 
+  /* 吃子「吃」大字：金色圆环 + 手写大字，JJ 揭棋式演出 */
+  function eatWord(squareXY) {
+    const host = boardHost();
+    if (!host || !squareXY) return;
+    const d = document.createElement('div');
+    d.className = 'fx-eat';
+    d.textContent = '吃';
+    d.style.left = squareXY.x + 'px';
+    d.style.top = squareXY.y + 'px';
+    host.appendChild(d);
+    setTimeout(() => d.remove(), 620);
+  }
+
   /* ---------- 杀法配置表：不同杀法 = 不同大字/配色/节奏 ---------- */
   const MATE_STYLES = {
     '重炮':   { cls: 'fx-style-cannon',   big: '重炮',   sym: '炮炮', color: '#ff5330', bg: 'rgba(255,70,20,.35)', quake: true },
@@ -161,7 +174,7 @@
    * subText：调用方覆盖副标题（如揭棋「六十回合无吃子无翻子」），缺省走通用文案表 */
   function result(winner, reason, mateType, buttons, subText) {
     const texts = { 1: '红方胜', [-1]: '黑方胜', 0: '和棋' };
-    const reasons = { checkmate: '绝杀', stalemate: '困毙', resign: '认输', timeout: '超时', agreement: '协议和棋', sixty: '六十回合无吃子', bare: '双方仅剩将帅', abandon: '对方离开' };
+    const reasons = { checkmate: '绝杀', stalemate: '困毙', resign: '认输', timeout: '超时', agreement: '协议和棋', sixty: '六十回合无吃子', bare: '双方仅剩将帅', abandon: '对方离开', perpetual: '长将判负', repetition: '重复局面判和' };
     const l = layer();
     if (!l) return;
     const box = document.createElement('div');
@@ -304,6 +317,6 @@
   }
 
   root.FX = {
-    clear, banner, slash, ripple, mate, result, emojiBubble, action, MATE_STYLES,
+    clear, banner, slash, ripple, eatWord, mate, result, emojiBubble, action, MATE_STYLES,
   };
 })(window);

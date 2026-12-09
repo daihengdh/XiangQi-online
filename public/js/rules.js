@@ -302,6 +302,36 @@
     return { over: false, moves };
   }
 
+  /* 重复局面 / 长将判定（对局层用，不进 make/unmake，避免拖慢引擎搜索）。
+   * history 每步一条：{ key: 走子后的局面键（含轮走方）, mover: 走子方 1/-1, checked: 该步是否将军 }。
+   * 同一个 key 第三次出现时裁决：
+   *   一方本段着法全是将军、另一方不全是 → 长将方判负（perpetual）
+   *   其余情况 → 重复局面判和（repetition）
+   * 未出现三次重复返回 null。 */
+  function repVerdict(history) {
+    if (!history || history.length < 5) return null;
+    const last = history.length - 1;
+    const key = history[last].key;
+    let first = -1, hits = 0;
+    for (let i = 0; i <= last; i++) {
+      if (history[i].key !== key) continue;
+      hits++;
+      if (first < 0) first = i;
+    }
+    if (hits < 3) return null;
+    let redAll = true, blackAll = true, redAny = false, blackAny = false;
+    for (let i = first + 1; i <= last; i++) {
+      const h = history[i];
+      if (h.mover === 1) { redAny = true; if (!h.checked) redAll = false; }
+      else if (h.mover === -1) { blackAny = true; if (!h.checked) blackAll = false; }
+    }
+    if (redAny && blackAny) {
+      if (redAll && !blackAll) return { winner: -1, reason: 'perpetual' };
+      if (blackAll && !redAll) return { winner: 1, reason: 'perpetual' };
+    }
+    return { winner: 0, reason: 'repetition' };
+  }
+
   /* ---------- 绝杀杀法识别（供特效演出分类） ---------- */
   function aligned(a, b) {
     return ((a / 9) | 0) === ((b / 9) | 0) || a % 9 === b % 9;
@@ -489,7 +519,7 @@
     START_FEN, pieceChar,
     stateFromFEN, toFEN,
     attackedBy, kingsFacing, inCheck,
-    genMoves, make, unmake, legalMoves, status,
+    genMoves, make, unmake, legalMoves, status, repVerdict,
     moveToChinese, detectMateType,
     encode: (f, t) => (f << 7) | t,
     mFrom: m => m >>> 7,

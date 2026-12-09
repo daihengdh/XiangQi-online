@@ -220,5 +220,60 @@ test('将死广播含 mateType', () => {
   assert(mv.end.mateType === '马后炮', 'mateType=' + mv.end.mateType);
 });
 
+/* ---------- 9. 重复局面 / 长将 ---------- */
+test('三次重复局面判和', () => {
+  const a = new FakeConn(), b = new FakeConn();
+  S.route(a, JSON.stringify({ t: 'create', name: '甲' }));
+  S.route(b, JSON.stringify({ t: 'join', room: a.roomId, name: '乙' }));
+  readyUp(S, a, b);
+  b.wait('start'); a.wait('start');
+  const room = S.rooms.get(a.roomId);
+  room.st = XQ.stateFromFEN('4k4/9/9/9/9/9/9/9/R8/3K5 w');
+  room.status = 'playing'; room.moveList = []; room.notationList = []; room.rep = [];
+  /* 红车 a1↔a2、黑将 e9↔f9，双方都不将军；第 12 步回到同一局面第三次 → 判和 */
+  const seq = [
+    [a, 72, 63], [b, 4, 5], [a, 63, 72], [b, 5, 4],
+    [a, 72, 63], [b, 4, 5], [a, 63, 72], [b, 5, 4],
+    [a, 72, 63], [b, 4, 5], [a, 63, 72], [b, 5, 4],
+  ];
+  for (const [conn, from, to] of seq) S.route(conn, JSON.stringify({ t: 'move', from, to }));
+  const last = b.inbox.filter(x => x.t === 'move').pop();
+  assert(last.end && last.end.winner === 0 && last.end.reason === 'repetition', '重复局面判和');
+});
+
+test('红方长将判负', () => {
+  const a = new FakeConn(), b = new FakeConn();
+  S.route(a, JSON.stringify({ t: 'create', name: '甲' }));
+  S.route(b, JSON.stringify({ t: 'join', room: a.roomId, name: '乙' }));
+  readyUp(S, a, b);
+  b.wait('start'); a.wait('start');
+  const room = S.rooms.get(a.roomId);
+  room.st = XQ.stateFromFEN('R3k4/9/9/9/9/9/9/9/9/3K5 w');
+  room.status = 'playing'; room.moveList = []; room.notationList = []; room.rep = [];
+  /* 红车 a9↔b9 每步都将军、黑将 e9↔e8 每步躲将；同一局面第三次 → 红长将判负 */
+  const seq = [
+    [a, 0, 1], [b, 4, 13], [a, 1, 10], [b, 13, 4],
+    [a, 10, 1], [b, 4, 13], [a, 1, 10], [b, 13, 4],
+    [a, 10, 1],
+  ];
+  for (const [conn, from, to] of seq) S.route(conn, JSON.stringify({ t: 'move', from, to }));
+  const last = b.inbox.filter(x => x.t === 'move').pop();
+  assert(last.end && last.end.winner === -1 && last.end.reason === 'perpetual', '红长将判负（黑胜）');
+});
+
+/* ---------- 10. 揭棋开局 7 回合内禁止认输/求和 ---------- */
+test('揭棋开局限制认输求和', () => {
+  const a = new FakeConn(), b = new FakeConn();
+  S.route(a, JSON.stringify({ t: 'create', name: '甲', gameType: 'jieqi' }));
+  S.route(b, JSON.stringify({ t: 'join', room: a.roomId, name: '乙', gameType: 'jieqi' }));
+  readyUp(S, a, b);
+  b.wait('start'); a.wait('start');
+  S.route(a, JSON.stringify({ t: 'resign' }));
+  assert(a.wait('error').error.includes('7 回合'), '开局认输被拒');
+  S.route(a, JSON.stringify({ t: 'draw' }));
+  const errs = a.inbox.filter(x => x.t === 'error');
+  assert(errs.length >= 2 && errs[errs.length - 1].error.includes('7 回合'), '开局求和被拒');
+});
+
 console.log(`\n联机测试：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);

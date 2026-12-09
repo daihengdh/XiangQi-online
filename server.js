@@ -648,6 +648,7 @@ function startGame(room, swapSides, resume) {
   room.moveList = [];
   room.notationList = [];
   room.lastMove = null;
+  room.rep = [];   // 重复局面/长将判定用的逐着记录（key/mover/checked）
   room.ready = { 1: false, '-1': false };
   room.pendingSwap = false;
   room.status = 'playing';
@@ -708,13 +709,19 @@ function handleMove(room, playerId, from, to) {
   room.turnStart = Date.now();
 
   const st1 = XQ.status(room.st);
+  const checked = XQ.inCheck(room.st, room.st.turn);
+  /* 同一局面第三次出现：长将方判负，否则重复局面判和（将死/困毙优先） */
+  const rv = recordRep(room, seat, XQ.toFEN(room.st) + '|' + room.st.turn, checked);
   let end = null;
   if (st1.over) {
     room.status = 'over';
     room.result = { winner: st1.winner, reason: st1.reason };
     end = { winner: st1.winner, reason: st1.reason, mateType: (st1.reason === 'checkmate' ? XQ.detectMateType(room.st) : null) };
+  } else if (rv) {
+    room.status = 'over';
+    room.result = { winner: rv.winner, reason: rv.reason };
+    end = { winner: rv.winner, reason: rv.reason, mateType: null };
   }
-  const checked = XQ.inCheck(room.st, room.st.turn);
   broadcast(room, {
     t: 'move', from, to, notation, fen: XQ.toFEN(room.st), cap: cap || 0,
     checked, end,
@@ -755,14 +762,20 @@ function handleMoveJ(room, playerId, from, to) {
   room.turnStart = Date.now();
 
   const st1 = XQJ.statusJ(room.st);   // idlePlies 判和只看 st.jq.idlePlies（唯一真相）
+  /* 将军判定必须用 inCheckJ：明仕出宫/明相过河的斜将 XQ.inCheck 识别不了 */
+  const checked = XQJ.inCheckJ(room.st, room.st.turn);
+  /* 重复局面键要带暗置位图：盘面+hidden+轮走方都相同才等价（期间无吃无翻，双方信息也相同） */
+  const rv = recordRep(room, seat, XQ.toFEN(room.st) + '|' + room.st.jq.hidden.join('') + '|' + room.st.turn, checked);
   let end = null;
   if (st1.over) {
     room.status = 'over';
     room.result = { winner: st1.winner, reason: st1.reason };
     end = { winner: st1.winner, reason: st1.reason, mateType: (st1.reason === 'checkmate' ? XQ.detectMateType(room.st) : null) };
+  } else if (rv) {
+    room.status = 'over';
+    room.result = { winner: rv.winner, reason: rv.reason };
+    end = { winner: rv.winner, reason: rv.reason, mateType: null };
   }
-  /* 将军判定必须用 inCheckJ：明仕出宫/明相过河的斜将 XQ.inCheck 识别不了 */
-  const checked = XQJ.inCheckJ(room.st, room.st.turn);
   broadcast(room, {
     t: 'move', from, to, notation, fen: XQ.toFEN(room.st),
     cap: wasDark ? 0 : (cap || 0),   // 吃暗子不广播占位角色，避免被误认成真实身份
@@ -868,6 +881,15 @@ function scheduleAiMove(room) {
   }, 700);
 }
 
+/* 记录一步「走子后的局面键 / 走子方 / 是否将军」，并做重复局面裁决。
+ * 普通与揭棋共用（揭棋的 key 还要带暗置位图，由调用方拼好）。
+ * 返回 null 或 {winner, reason}。 */
+function recordRep(room, mover, key, checked) {
+  if (!room.rep) room.rep = [];
+  room.rep.push({ key, mover, checked });
+  return XQ.repVerdict(room.rep);
+}
+
 function performUndo(room) {
   const isJieqi = room.gameType === 'jieqi';
   const steps = Math.min(2, room.moveList.length);
@@ -875,6 +897,7 @@ function performUndo(room) {
     if (isJieqi) XQJ.unmakeJ(room.st); else XQ.unmake(room.st);
     room.moveList.pop(); room.notationList.pop();
   }
+  if (room.rep) room.rep.length = Math.min(room.rep.length, room.moveList.length);   // 悔棋同步裁掉重复局面记录
   room.status = 'playing';
   room.result = null; room.drawOffer = null; room.undoOffer = null;
   room.lastMove = room.moveList.length ? { from: XQ.mFrom(room.moveList[room.moveList.length - 1]), to: XQ.mTo(room.moveList[room.moveList.length - 1]) } : null;
@@ -1184,6 +1207,7 @@ function route(conn, raw) {
            * 重放完的 hidden 必须与存档 hidden 完全一致，否则说明存档被改坏。 */
           const isJieqi = rec.gameType === 'jieqi';
           let st, jq = null;
+          const rep = [];   // 重放时同步重建重复局面/长将记录，恢复后判定才连得上
           if (isJieqi) {
             const jr = rec.jieqi;
             if (!jr || !jr.layout || typeof jr.layout !== 'object') {
@@ -1194,7 +1218,9 @@ function route(conn, raw) {
             st = XQJ.stateFromJieqi(XQ.START_FEN, hidden0, jr.layout);
             for (const m of rec.moves) {
               if (!Number.isInteger(m) || !XQJ.legalMovesJ(st).includes(m)) throw new Error('存档着法非法：' + m);
+              const mover = st.turn;
               XQJ.makeJ(st, m);
+              rep.push({ key: XQ.toFEN(st) + '|' + st.jq.hidden.join('') + '|' + st.turn, mover, checked: XQJ.inCheckJ(st, st.turn) });
             }
             if (Array.isArray(jr.hidden) && jr.hidden.length >= 90) {
               for (let i = 0; i < 90; i++) {
@@ -1206,14 +1232,16 @@ function route(conn, raw) {
             st = XQ.stateFromFEN(XQ.START_FEN);
             for (const m of rec.moves) {
               if (!Number.isInteger(m) || !XQ.legalMoves(st).includes(m)) throw new Error('存档着法非法：' + m);
+              const mover = st.turn;
               XQ.make(st, m);
+              rep.push({ key: XQ.toFEN(st) + '|' + st.turn, mover, checked: XQ.inCheck(st, st.turn) });
             }
           }
           room = {
             id: roomId, createdAt: Date.now(), status: 'waiting',
             gameType: isJieqi ? 'jieqi' : 'xiangqi',
             red: null, black: null, redConn: null, blackConn: null,
-            st, jq, moveList: rec.moves.slice(), notationList: rec.notations.slice(),
+            st, jq, moveList: rec.moves.slice(), notationList: rec.notations.slice(), rep,
             lastMove: null, result: null, drawOffer: null, undoOffer: null,
             clockRed: rec.clocks.red, clockBlack: rec.clocks.black, turnStart: 0,
             aiPlayerId: null, aiTimer: null, ready: { 1: false, '-1': false }, pendingSwap: false,
@@ -1259,6 +1287,11 @@ function route(conn, raw) {
     case 'resign': {
       const room = rooms.get(conn.roomId);
       if (!room || room.status !== 'playing') break;
+      /* 揭棋规则：认输/求和须开局 7 回合（14 步）后，防开局秒退刷分 */
+      if (room.gameType === 'jieqi' && room.moveList.length < 14) {
+        conn.send(JSON.stringify({ t: 'error', error: '揭棋开局 7 回合后才能认输或求和' }));
+        break;
+      }
       const seat = seatOf(room, conn.playerId);
       if (seat === 0) break;
       endGame(room, -seat, 'resign');
@@ -1267,6 +1300,10 @@ function route(conn, raw) {
     case 'draw': {
       const room = rooms.get(conn.roomId);
       if (!room || room.status !== 'playing') break;
+      if (room.gameType === 'jieqi' && room.moveList.length < 14) {
+        conn.send(JSON.stringify({ t: 'error', error: '揭棋开局 7 回合后才能认输或求和' }));
+        break;
+      }
       const seat = seatOf(room, conn.playerId);
       if (seat === 0) break;
       const aiOpp = aiInRoom(room) && aiSeatOf(room) === -seat;

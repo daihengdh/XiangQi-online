@@ -202,7 +202,7 @@ const EXPECT = { 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 5 };
   arrEq(tosOf(st2, sq(9, 2)), [sq(7, 4)], '暗相仍受塞象眼限制');
 }
 
-/* ---------- 4. idlePlies：翻子/吃子清零、明子递增、120 判和 ---------- */
+/* ---------- 4. idlePlies：翻子/吃子清零、明子递增、40 回合（80 步）判和 ---------- */
 {
   const { layout, hidden } = shuffleLayout(mulberry32(9));
   const st = stateFromJieqi(XQ.START_FEN, hidden, layout);
@@ -233,12 +233,12 @@ const EXPECT = { 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 5 };
   eq(st2.jq.idlePlies, 0, '吃子清零 idlePlies');
 }
 {
-  const st = posState([[0, 3, -K], [5, 0, R], [9, 4, K]], 'w', { idle: 119 });
+  const st = posState([[0, 3, -K], [5, 0, R], [9, 4, K]], 'w', { idle: 79 });
   let s = statusJ(st);
-  assert(!s.over, 'idlePlies=119 未判和');
-  st.jq.idlePlies = 120;
+  assert(!s.over, 'idlePlies=79 未判和');
+  st.jq.idlePlies = 80;
   s = statusJ(st);
-  assert(s.over && s.winner === 0 && s.reason === 'sixty', 'idlePlies=120 判和（reason=sixty）');
+  assert(s.over && s.winner === 0 && s.reason === 'sixty', 'idlePlies=80 判和（40 回合，reason=sixty）');
 }
 {
   const s = statusJ(posState([[0, 3, -K], [9, 4, K]], 'w'));

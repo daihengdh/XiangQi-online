@@ -67,6 +67,14 @@
       osc('sine', 180, t, 0.09, 0.5, 90);
       noise(t, 0.05, 0.25, 6000);
     },
+    /* 揭棋翻子：短促木片翻面「啪嗒」 */
+    flip() {
+      const c = ac(); if (!c || !enabled) return;
+      const t = c.currentTime;
+      osc('sine', 520, t, 0.06, 0.28, 240);
+      noise(t + 0.008, 0.045, 0.22, 8000);
+      osc('triangle', 1180, t + 0.03, 0.05, 0.07, 900);
+    },
     /* 吃子：斩击 */
     capture() {
       const c = ac(); if (!c || !enabled) return;

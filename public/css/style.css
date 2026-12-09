@@ -598,6 +598,24 @@ body {
   100% { width: 70px; height: 70px; opacity: 0; }
 }
 
+/* 揭棋吃子「吃」大字 */
+.fx-eat {
+  position: absolute; transform: translate(-50%, -50%);
+  font-family: "KaiTi", "STKaiti", "Noto Serif SC", "SimKai", serif;
+  font-size: 42px; font-weight: 700; line-height: 1;
+  color: #ffd34d;
+  -webkit-text-stroke: 2px #8a2b0f;
+  text-shadow: 0 0 18px rgba(255, 110, 30, .95), 0 4px 0 rgba(60, 20, 4, .75);
+  animation: fx-eat-pop .6s ease-out forwards;
+  pointer-events: none; z-index: 22;
+}
+@keyframes fx-eat-pop {
+  0% { transform: translate(-50%, -50%) scale(.3) rotate(-12deg); opacity: 0; }
+  30% { transform: translate(-50%, -50%) scale(1.25) rotate(4deg); opacity: 1; }
+  60% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1.5) translateY(-8px); opacity: 0; }
+}
+
 /* 收到 emoji：屏幕中央大气泡 */
 .fx-emoji {
   font-size: 96px; line-height: 1;

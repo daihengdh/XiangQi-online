@@ -112,6 +112,28 @@ const KG = '4k4'; // 黑将(0,4) + 红帅(9,4)，中间无子会照面，测试�
   assert(!inCheck(st, XQ.BLACK), '困毙时未被将军');
 }
 
+/* ---------- 4.5 重复局面 / 长将裁决 ---------- */
+{
+  const mk = (arr) => arr.map(([key, mover, checked]) => ({ key, mover, checked }));
+  const cyc = (redChecked, blackChecked) => mk([
+    ['P0', 1, redChecked], ['P1', -1, blackChecked],
+    ['P2', 1, redChecked], ['P3', -1, blackChecked],
+    ['P0', 1, redChecked], ['P1', -1, blackChecked],
+    ['P2', 1, redChecked], ['P3', -1, blackChecked],
+    ['P0', 1, redChecked],
+  ]);
+  let r = XQ.repVerdict(cyc(true, false));
+  assert(r && r.winner === -1 && r.reason === 'perpetual', '红长将判负');
+  r = XQ.repVerdict(cyc(false, true));
+  assert(r && r.winner === 1 && r.reason === 'perpetual', '黑长将判负');
+  r = XQ.repVerdict(cyc(false, false));
+  assert(r && r.winner === 0 && r.reason === 'repetition', '无将军三次重复判和');
+  r = XQ.repVerdict(cyc(true, true));
+  assert(r && r.winner === 0 && r.reason === 'repetition', '双方都长将判和');
+  const short = mk([['A', 1, true], ['B', -1, false], ['A', 1, true], ['B', -1, false], ['C', 1, false]]);
+  assert(XQ.repVerdict(short) === null, '未到三次重复不裁决');
+}
+
 /* ---------- 5. 中文棋谱 ---------- */
 {
   const st = stateFromFEN(XQ.START_FEN);
